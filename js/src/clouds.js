@@ -47,10 +47,17 @@ export function cloudClass(v) {
   return 0;
 }
 
-/** Für eine Zeitreihe: Klassen je Zeitpunkt und die Minuten mit direkter Sonne nach Klasse.
+/** Für eine Zeitreihe (optional mit Nebelkarte, siehe unten): Klassen je Zeitpunkt und die Minuten mit direkter Sonne nach Klasse.
  *  Liefert null, wenn für den Tag (fast) keine Prognose vorliegt. */
-export function splitSun(times, lit, c) {
-  const cls = times.map(u => cloudClass(cloudsAt(c, u)));
+export function splitSun(times, lit, c, fogAt = null) {
+  // fogAt(u): true/false aus der Nebelkarte (genauer: Punkthöhe gegen Nebelobergrenze) oder null = keine Angabe.
+  // Mit Angabe ersetzt sie die tiefe Bewölkung; «bewölkt» kommt weiterhin aus der Gesamtbewölkung.
+  const cls = times.map(u => {
+    const v = c ? cloudsAt(c, u) : null, f = fogAt ? fogAt(u) : null;
+    if (f === true) return 2;
+    if (f === false) return v && v.total >= TOTAL_LIMIT ? 1 : 0;
+    return cloudClass(v);
+  });
   const known = cls.filter(k => k != null).length;
   if (known < times.length * 0.5) return null;
   const sun = [0, 0, 0, 0]; // klar, bewölkt, Nebel, unbekannt

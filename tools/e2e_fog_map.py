@@ -37,5 +37,24 @@ with sync_playwright() as p:
     pg.uncheck("#cloudsOn"); pg.wait_for_timeout(3000)
     off = pg.screenshot(); open("/tmp/fog_map_off.png", "wb").write(off); n_off = violet(off)
     print("ausgeschaltet:", n_off, "|", pg.inner_text("#area-status"))
+    # Sonnenstunden: mit Nebel weniger Stunden als ohne
+    def hours_img():
+        pg.select_option("#mode", "hours")
+        pg.wait_for_function("/Sonnenstunden|Stunden/.test(document.getElementById('area-status').textContent) && !/%/.test(document.getElementById('area-status').textContent) && !/Lade/.test(document.getElementById('area-status').textContent)", timeout=1500000)
+        pg.wait_for_timeout(2500); st = pg.inner_text("#area-status"); im = Image.open(io.BytesIO(pg.screenshot(clip={"x": 0, "y": 0, "width": 700, "height": 640}))).convert("RGB")
+        pg.select_option("#mode", "shadow"); pg.wait_for_timeout(1000); return st, im
+    st_off, h_off = hours_img()
+    pg.check("#cloudsOn"); pg.wait_for_timeout(1500)
+    st_fog, h_fog = hours_img(); h_fog.save("/tmp/fog_hours.png")
+    diff = sum(1 for a, b in zip(h_off.get_flattened_data(), h_fog.get_flattened_data()) if sum(abs(x - y) for x, y in zip(a, b)) > 30)
+    print("Sonnenstunden ohne:", st_off, "| mit:", st_fog, "| geänderte Pixel:", diff)
+    # Punkt im Nebel (Thurtal bei Andelfingen): Nebel aus der Nebelkarte
+    pg.route("**/api.open-meteo.com/**", lambda r: r.fulfill(status=500, body="x"))
+    plat, plon = float(os.environ.get("PLAT", 47.585)), float(os.environ.get("PLON", 8.735))
+    pg.evaluate(f"__app.showPoint({plat},{plon})")
+    pg.wait_for_function("document.getElementById('clouds').textContent.includes('Nebelkarte')", timeout=300000)
+    pg.wait_for_timeout(1500); ptxt = pg.inner_text("#clouds"); print("Punkt:", ptxt.replace("\n", " | "))
     print("Fehler:", errs); br.close()
 assert not errs and n_on > 5000 and n_off < n_on / 20 and "Lauf" in st
+assert "Nebelprognose" in st_fog and "Nebelprognose" not in st_off and diff > 2000
+assert "Nebel / tiefen Wolken" in ptxt

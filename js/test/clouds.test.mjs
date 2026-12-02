@@ -55,3 +55,18 @@ test('Sonnenminuten nach Wolkenklasse aufteilen', () => {
   // Tag ausserhalb der Prognose → null
   assert.equal(splitSun(times.map(u => u + 86400 * 10), lit, c), null);
 });
+
+test('Nebelkarte ersetzt die tiefe Bewölkung am Punkt', () => {
+  const c = parseClouds(sample);
+  const times = Array.from({ length: 1440 }, (_, i) => T0 + 60 * i);
+  const lit = times.map((u, i) => i >= 8 * 60 && i < 18 * 60);
+  // Punkt liegt über dem Nebel (Karte: kein Nebel) → keine Nebelminuten, bewölkt bleibt
+  const above = splitSun(times, lit, c, () => false);
+  assert.equal(above.fog, 0);
+  assert.ok(above.cloudy > 100);
+  // Karte sagt Nebel bis 12 Uhr → Nebel auch, wo Open-Meteo klar meldet
+  const under = splitSun(times, lit, c, u => (u < T0 + 12 * 3600 ? true : null));
+  assert.equal(under.fog, 240);
+  // ohne Open-Meteo, nur Karte
+  assert.equal(splitSun(times, lit, null, () => true).fog, 600);
+});

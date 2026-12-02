@@ -7,7 +7,7 @@ import { pointHorizonDetail, litTimeline, intervals } from './lib/horizon.js';
 import { loadBuildingMask } from './lib/buildings.js';
 import { searchPlaces } from './lib/search.js';
 import { cloudUrl, parseClouds, splitSun } from './lib/clouds.js';
-import { decodeFog, fogLayout, fogGrid, hourPair } from './lib/fog.js';
+import { decodeFog, fogLayout, fogGrid, hourPair, sampleTop, mixTop } from './lib/fog.js';
 import { sunPosition, sunPositionGrid, sunPositionGridGrad } from './lib/sun.js';
 import { LV95, localTM } from './lib/coords.js';
 import { mercatorGrid, gridSizeFor } from './lib/area.js';
@@ -79,7 +79,7 @@ function applyRegion() {
   mv.setBase(isCH() ? base : 'map');
   $('base-map').setAttribute('aria-checked', String(base === 'map')); $('base-air').setAttribute('aria-checked', String(base === 'air'));
   $('reg-ch').setAttribute('aria-checked', String(isCH())); $('reg-world').setAttribute('aria-checked', String(!isCH()));
-  $('surface-row').hidden = !isCH(); $('trails-row').hidden = !isCH(); if (typeof applyBuildings === 'function') applyBuildings(); $('world-note').hidden = isCH();
+  $('surface-row').hidden = !isCH(); $('trails-row').hidden = !isCH(); $('clouds-lbl').textContent = t(isCH() ? 'cloudsToggle' : 'cloudsToggleWorld'); if (typeof applyBuildings === 'function') applyBuildings(); $('world-note').hidden = isCH();
   $('credits').innerHTML = isCH()
     ? `<a href="./hilfe.html">${t('helpLink')}</a> · ${t('noWarranty')} · ${t('creditsCH')} · <a href="https://github.com/RotBotSlicer/SwissTopoShadow">Code</a> · Version ${VERSION}`
     : `<a href="./hilfe.html">${t('helpLink')}</a> · ${t('noWarranty')} · ${t('creditsWorld')} · <a href="https://github.com/RotBotSlicer/SwissTopoShadow">Code</a> · Version ${VERSION}`;
@@ -213,21 +213,47 @@ function cloudsForPoint(lat, lon, times, lit) {
     get(url).then(c => (swiss && !c.low.some(v => v != null) ? get(cloudUrl(lat, lon, false)) : c))
       .then(c => { e.data = c; }).catch(err => { console.warn('Wolkenprognose:', err); e.err = true; })
       .finally(() => { if (pointTerrain?.lat === lat && pointTerrain?.lon === lon) renderPoint(); });
-    return null;
   }
-  const src = `<span class="src">${t(swiss ? 'cloudsCH' : 'cloudsWorld')}</span>`;
-  if (e.err) { box.innerHTML = `<span class="src">${t('cloudNA')}</span>`; box.hidden = false; return null; }
-  if (!e.data) { box.innerHTML = `<span class="src">${t('cloudLoading')}</span>`; box.hidden = false; return null; } // lädt noch
-  const sp = splitSun(times, lit, e.data);
-  if (!sp) { box.innerHTML = `${t('cloudNoDay')}<br>${src}`; box.hidden = false; return null; }
+  // Schweiz: Nebel aus der Nebelkarte (Höhe des Punkts gegen Nebelobergrenze) – gleich wie in der Karte
+  const fogAt = swiss ? pointFogAt(lat, lon, pointTerrain.z + eyeHeight()) : null;
+  if (fogAt) for (let k = 0; k < times.length; k += 60) fogAt(times[k]); // Stunden des Tages laden, «used» setzen
+  const src = [e.data && t(swiss ? 'cloudsCH' : 'cloudsWorld'), fogAt?.used() && t('fogPointSrc', { run: fogRunText() })].filter(Boolean);
+  const srcHtml = `<span class="src">${(src.length ? src : [t(e.err ? 'cloudNA' : 'cloudLoading')]).join('<br>')}</span>`;
+  if (!e.data && !fogAt?.used()) { box.innerHTML = srcHtml; box.hidden = false; return null; } // lädt noch / nicht erreichbar
+  const sp = splitSun(times, lit, e.data, fogAt);
+  if (!sp) { box.innerHTML = `${t('cloudNoDay')}<br>${srcHtml}`; box.hidden = false; return null; }
   const parts = [];
   if (sp.fog) parts.push('☁︎ ' + t('cloudFog', { t: fmtDur(sp.fog) }));
   if (sp.cloudy) parts.push('☁︎ ' + t('cloudCloudy', { t: fmtDur(sp.cloudy) }));
-  box.innerHTML = (parts.length ? parts.join('<br>') : (lit.some(Boolean) ? t('cloudClear') : '')) + (parts.length || lit.some(Boolean) ? '<br>' : '') + src;
+  box.innerHTML = (parts.length ? parts.join('<br>') : (lit.some(Boolean) ? t('cloudClear') : '')) + (parts.length || lit.some(Boolean) ? '<br>' : '') + srcHtml;
   box.hidden = false;
   const short = [sp.fog && `☁︎ ${fmtDur(sp.fog)} ${t('lgFog')}`, sp.cloudy && `☁︎ ${fmtDur(sp.cloudy)} ${t('lgCloudy')}`].filter(Boolean);
   if (short.length) $('psum').textContent += ' · ' + short.join(', ');
   return sp;
+}
+
+/** Nebel am Punkt aus der Nebelkarte: u → true (im Nebel) / false / null (keine Daten für diese Zeit). */
+function pointFogAt(lat, lon, zObs) {
+  if (!fogWanted()) return null;
+  fogRefresh();
+  if (!fog.idx) return null;
+  const g = fog.idx.grid, fx = (lon - g.lon0) / g.d, fy = (g.lat0 - lat) / g.d;
+  if (fx < 0 || fy < 0 || fx > g.nx || fy > g.ny) return null;
+  let used = false;
+  const f = u => {
+    const hp = hourPair(fog.idx.hours, u);
+    if (!hp) return null;
+    const A = fog.fields[hp.i0], B = fog.fields[hp.i1];
+    if (!A || !B) { fogLoadHour(hp.i0); fogLoadHour(hp.i1); return null; }
+    used = true;
+    const top = mixTop(sampleTop(A, g.nx, g.ny, fx, fy), sampleTop(B, g.nx, g.ny, fx, fy), hp.f);
+    return top > 0 && zObs < top;
+  };
+  f.used = () => used;
+  return f;
+}
+function fogRunText() {
+  return fog.idx ? new Date(fog.idx.run).toLocaleString(LOCALE(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: TZ }) : '';
 }
 
 // ------------------------------------------------------------ Profil (Horizont + Sonnenbahnen)
@@ -631,7 +657,7 @@ function draw() {
 
 // ------------------------------------------------------------ Nebelmeer (Prognose MeteoSchweiz ICON-CH1, nur Schweiz)
 // fog/index.json + PNG je Stunde werden von der GitHub Action alle 3 h erzeugt (tools/fog_build.py).
-const fog = { idx: null, at: 0, fields: [], loading: new Set(), failed: false };
+const fog = { idx: null, at: 0, fields: [], loading: new Set(), bad: new Set(), failed: false };
 function fogWanted() { return $('cloudsOn').checked && isCH(); }
 function fogRefresh() {
   if (fog.failed && Date.now() - fog.at < 10 * 60e3) return;
@@ -639,12 +665,12 @@ function fogRefresh() {
   if (fog.loading.has('idx')) return;
   fog.loading.add('idx');
   fetch('fog/index.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(j => { if (j.run !== fog.idx?.run) { fog.fields = []; area?.layers.forEach(L => { L.fogLayout = null; }); } fog.idx = j; fog.failed = false; })
+    .then(j => { if (j.run !== fog.idx?.run) { fog.fields = []; fog.bad.clear(); area?.layers.forEach(L => { L.fogLayout = null; }); if (hours?.done) hours = null; } fog.idx = j; fog.failed = false; })
     .catch(e => { console.warn('Nebel:', e); fog.failed = true; })
-    .finally(() => { fog.at = Date.now(); fog.loading.delete('idx'); draw(); });
+    .finally(() => { fog.at = Date.now(); fog.loading.delete('idx'); draw(); pointAfterFog(); });
 }
 function fogLoadHour(i) {
-  if (fog.fields[i] || fog.loading.has(i)) return;
+  if (fog.fields[i] || fog.loading.has(i) || fog.bad.has(i)) return;
   fog.loading.add(i);
   const run = fog.idx.run;
   fetch(`fog/${fog.idx.hours[i].file}?r=${encodeURIComponent(run)}`).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
@@ -654,8 +680,13 @@ function fogLoadHour(i) {
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);
       if (fog.idx?.run === run) fog.fields[i] = decodeFog(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
     })
-    .catch(e => console.warn('Nebel Stunde', i, e))
-    .finally(() => { fog.loading.delete(i); draw(); });
+    .catch(e => { console.warn('Nebel Stunde', i, e); if (fog.idx?.run === run) fog.bad.add(i); })
+    .finally(() => { fog.loading.delete(i); draw(); pointAfterFog(); });
+}
+let pointFogTimer = 0;
+function pointAfterFog() { // mehrere Stunden kommen kurz nacheinander: einmal neu rechnen
+  clearTimeout(pointFogTimer);
+  pointFogTimer = setTimeout(() => { if (pointTerrain && isCH()) renderPoint(); }, 250);
 }
 /** Nebel für Zeitpunkt u auf alle Ebenen legen; liefert den Hinweistext für die Statuszeile oder ''. */
 function applyFog(u) {
@@ -675,24 +706,52 @@ function applyFog(u) {
     L.renderer.setFog(g);
     if (g?.any) any = true;
   }
-  const run = new Date(fog.idx.run).toLocaleString(LOCALE(), { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: TZ });
+  const run = fogRunText();
   return any ? t('fogInfo', { run }) : t('fogClear', { run });
 }
 
 // Sonnenstunden in Paketen pro Bild rechnen, damit die Oberfläche bedienbar bleibt
 function computeHours(mx) {
-  const job = hours = { done: false, i: 0 };
-  for (const L of area.layers) L.renderer.beginSunHours();
+  const job = hours = { done: false, i: 0, fog: false, t0: Date.now() };
+  // Nebel: erst alle Stunden des Tages laden (höchstens ~15 s warten, danach ohne die fehlenden)
+  const fogReady = () => {
+    if (!fogWanted() || !suns.length) return true;
+    fogRefresh();
+    if (!fog.idx) return fog.failed || Date.now() - job.t0 > 15e3;
+    let missing = false;
+    for (const s of [suns[0], suns[suns.length - 1]]) {
+      const hp = hourPair(fog.idx.hours, s.u);
+      if (hp) { fogLoadHour(hp.i0); fogLoadHour(hp.i1); }
+    }
+    fog.idx.hours.forEach((h, k) => {
+      if (h.t >= suns[0].u - 3600 && h.t <= suns[suns.length - 1].u + 3600) { fogLoadHour(k); if (!fog.fields[k]) missing = true; }
+    });
+    return !missing || Date.now() - job.t0 > 15e3;
+  };
+  const fogAt = (L, u) => {
+    if (!fogWanted() || !fog.idx) return null;
+    L.fogLayout ??= fogLayout(L.grid.bboxLv95, (E, N) => area.proj.toLatLon(E, N), fog.idx.grid);
+    const g = fogGrid(L.fogLayout, fog.idx, fog.fields, u);
+    if (g?.any) job.fog = true;
+    return g;
+  };
+  let started = false;
   const step = () => {
     if (hours !== job || $('mode').value !== 'hours') { if (hours === job) hours = null; return; }
+    if (!started) {
+      if (!fogReady()) { $('area-status').textContent = t('fogLoading'); setTimeout(() => requestAnimationFrame(step), 300); return; }
+      for (const L of area.layers) L.renderer.beginSunHours();
+      started = true;
+    }
     const n = Math.min(6, suns.length - job.i);
     for (const L of area.layers) {
-      L.renderer.addSunHours(L.suns.slice(job.i, job.i + n), { rMax: R_MAX });
+      L.renderer.addSunHours(L.suns.slice(job.i, job.i + n).map(s => ({ ...s, fog: fogAt(L, s.u) })), { rMax: R_MAX });
       L.renderer.showSunHours(STEP_MIN, mx);
     }
     job.i += n;
     mv.overlayChanged();
-    $('area-status').textContent = job.i < suns.length ? t('hoursPct', { p: Math.round(100 * job.i / suns.length) }) : t('hoursFor', { d: $('date').value });
+    $('area-status').textContent = job.i < suns.length ? t('hoursPct', { p: Math.round(100 * job.i / suns.length) })
+      : t('hoursFor', { d: $('date').value }) + (job.fog ? ' · ' + t('hoursFog') : '');
     if (job.i < suns.length) requestAnimationFrame(step); else job.done = true;
   };
   requestAnimationFrame(step);
@@ -738,7 +797,7 @@ $('trails').checked = store.get('trails') ?? true;
 mv.setTrails($('trails').checked);
 $('trails').onchange = () => { store.set('trails', $('trails').checked); mv.setTrails($('trails').checked); };
 $('cloudsOn').checked = store.get('clouds') ?? true;
-$('cloudsOn').onchange = () => { store.set('clouds', $('cloudsOn').checked); if (pointTerrain) renderPoint(); draw(); };
+$('cloudsOn').onchange = () => { store.set('clouds', $('cloudsOn').checked); hours = null; if (pointTerrain) renderPoint(); draw(); };
 $('ptoggle').setAttribute('aria-pressed', String(store.get('profile') ?? true));
 $('ptoggle').onclick = () => setProfile(!profileOn());
 $('pclose').onclick = () => setProfile(false);

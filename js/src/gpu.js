@@ -96,9 +96,9 @@ void main() {
   float uTanEl = uTan0 + de * (1.0 + uTan0 * uTan0);
   float el = uEl0 + de;
   float z0 = sampleL(uGround, p) + uEye; // Standort: Boden-Level
-  if (uFogOn == 1 && uMode == 0) { // im Nebel: keine direkte Sonne, Nebel statt Schatten zeigen
+  if (uFogOn == 1 && uMode != 1) { // im Nebel: keine direkte Sonne – Anzeige Nebel statt Schatten, Summe zählt nicht
     float ft = fogTop(p);
-    if (ft > 0.0 && z0 < ft) { o = uFogColor; return; }
+    if (ft > 0.0 && z0 < ft) { o = uMode == 0 ? uFogColor : vec4(0.0); return; }
   }
   bool lit = el > -0.0175; // Sonne unter ca. -1°: Nacht
   float r = uRes[0];
@@ -282,7 +282,11 @@ export class ShadowRenderer {
     const gl = this.gl;
     if (this.accSteps + suns.length > 255) throw new Error('max. 255 Zeitschritte');
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    for (const s of suns) { if (s.el > -1.5) { this._sun(s.az, s.el, { ...opts, grad: s.grad ?? opts.grad }); this._draw(2, true); this.accSteps++; } }
+    for (const s of suns) {
+      if (s.el <= -1.5) continue;
+      if (s.fog !== undefined) this.setFog(s.fog); // Nebel zu diesem Zeitpunkt (null = keiner)
+      this._sun(s.az, s.el, { ...opts, grad: s.grad ?? opts.grad }); this._draw(2, true); this.accSteps++;
+    }
     gl.disable(gl.BLEND);
   }
 

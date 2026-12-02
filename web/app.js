@@ -8,6 +8,7 @@ import { loadBuildingMask } from './lib/buildings.js';
 import { searchPlaces } from './lib/search.js';
 import { cloudUrl, parseClouds, splitSun } from './lib/clouds.js';
 import { decodeFog, fogLayout, fogGrid, hourPair, sampleTop, mixTop } from './lib/fog.js';
+import { ACTIVITIES, parseGpx, resample, smoothEle, timeline, climb, routeStates, stateMinutes } from './lib/route.js';
 import { sunPosition, sunPositionGrid, sunPositionGridGrad } from './lib/sun.js';
 import { LV95, localTM } from './lib/coords.js';
 import { mercatorGrid, gridSizeFor } from './lib/area.js';
@@ -93,6 +94,7 @@ function setRegion(r) {
   area = null; buildings?.setShadowMaps([]); chartMarkU = null; $('timebox').hidden = true; $('legend').hidden = true; $('area-status').textContent = '';
   applyRegion();
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
+  if (route) loadRoute(route.text, { fit: false });
 }
 
 // ------------------------------------------------------------ Datum / Zeiten
@@ -170,6 +172,7 @@ $('eye').value = store.get('eye') ?? 1.7;
 $('eye').onchange = () => {
   $('eye').value = eyeHeight(); store.set('eye', eyeHeight());
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
+  if (route) loadRoute(route.text, { fit: false });
 };
 
 function renderPoint() {
@@ -686,7 +689,7 @@ function fogLoadHour(i) {
 let pointFogTimer = 0;
 function pointAfterFog() { // mehrere Stunden kommen kurz nacheinander: einmal neu rechnen
   clearTimeout(pointFogTimer);
-  pointFogTimer = setTimeout(() => { if (pointTerrain && isCH()) renderPoint(); }, 250);
+  pointFogTimer = setTimeout(() => { if (pointTerrain && isCH()) renderPoint(); if (route?.st && isCH()) routeUpdate(); }, 250);
 }
 /** Nebel für Zeitpunkt u auf alle Ebenen legen; liefert den Hinweistext für die Statuszeile oder ''. */
 function applyFog(u) {
@@ -797,7 +800,7 @@ $('trails').checked = store.get('trails') ?? true;
 mv.setTrails($('trails').checked);
 $('trails').onchange = () => { store.set('trails', $('trails').checked); mv.setTrails($('trails').checked); };
 $('cloudsOn').checked = store.get('clouds') ?? true;
-$('cloudsOn').onchange = () => { store.set('clouds', $('cloudsOn').checked); hours = null; if (pointTerrain) renderPoint(); draw(); };
+$('cloudsOn').onchange = () => { store.set('clouds', $('cloudsOn').checked); hours = null; if (pointTerrain) renderPoint(); draw(); routeUpdate(); };
 $('ptoggle').setAttribute('aria-pressed', String(store.get('profile') ?? true));
 $('ptoggle').onclick = () => setProfile(!profileOn());
 $('pclose').onclick = () => setProfile(false);
@@ -820,7 +823,7 @@ $('play').onclick = () => {
   playing = !playing; $('play').textContent = playing ? '❚❚' : '▶';
   if (playing) { $('mode').value = 'shadow'; play(); }
 };
-$('date').onchange = () => { store.set('date', $('date').value); store.set('dateSet', todayStr()); prepareDay(); renderPoint(); };
+$('date').onchange = () => { store.set('date', $('date').value); store.set('dateSet', todayStr()); prepareDay(); renderPoint(); routeUpdate(); };
 $('today').onclick = () => { $('date').value = todayStr(); $('date').onchange(); };
 $('locate').onclick = () => {
   if (!navigator.geolocation) return status(t('noGeo'));
@@ -887,6 +890,185 @@ applyRegion();
 function showLang() {
   $('lang-de').setAttribute('aria-checked', String(LANG === 'de')); $('lang-en').setAttribute('aria-checked', String(LANG === 'en'));
 }
+// ------------------------------------------------------------ Route (GPX): Sonne, Schatten und Nebel unterwegs
+// 1) GPX lesen, alle 25 m abtasten; 2) Gelände für die Umgebung laden, Höhen aus dem Höhenmodell;
+// 3) für den ganzen Tag alle 5 min auf der Grafikkarte prüfen, welche Routenpunkte Sonne haben (Tabelle);
+// 4) Zeitplan aus Aktivität, Tempo und Steigung → Zustand je Punkt zur Ankunftszeit. Startzeit und Tempo ändern nur 4).
+const ROUTE_STEP = 25, ROUTE_EYE = 1.7, RC = { 0: '#6b6b6b', 1: '#34479a', 2: '#f0a020', 3: '#9b7fd0' };
+var route = null, routeJob = 0; // var: wird schon in setRegion (weiter oben) verwendet
+const routeRenderer = () => (routeRenderer.r ??= new ShadowRenderer(document.createElement('canvas')));
+
+function routeStatus(msg) { $('route-status').textContent = msg ?? ''; }
+function setActivity(a, keepSpeed = false) {
+  $('act').value = a;
+  const A = ACTIVITIES[a], sp = $('speed');
+  sp.min = A.vMin; sp.max = A.vMax;
+  if (!keepSpeed) sp.value = A.v;
+}
+async function loadRoute(text, { fit = true } = {}) {
+  const job = ++routeJob;
+  try {
+    const g = parseGpx(text);
+    const pts = resample(g.points, ROUTE_STEP);
+    const mid = pts[Math.floor(pts.length / 2)];
+    if (isCH() && !pts.every(p => inCH(p.lat, p.lon))) { routeStatus(t('routeOutside')); return; }
+    route = { name: g.name, text, pts, proj: projFor(mid.lat, mid.lon), table: null, z: null };
+    try { localStorage.setItem('routeGpx', text); } catch { }
+    $('route-opts').hidden = false; $('route-clear').hidden = false;
+    $('route-name').textContent = g.name ? `${g.name} · ${(pts[pts.length - 1].d / 1000).toFixed(1)} km` : `${(pts[pts.length - 1].d / 1000).toFixed(1)} km`;
+    mv.setRoute(routeFeatures(null), fit);
+    await routeTerrain(job);
+    if (job === routeJob) routeTable(job);
+  } catch (e) { console.error(e); routeStatus(t('routeErr', { m: e.message })); }
+}
+function clearRoute() {
+  routeJob++; route = null;
+  try { localStorage.removeItem('routeGpx'); } catch { }
+  $('route-opts').hidden = true; $('route-clear').hidden = true; $('gpx').value = '';
+  mv.setRoute(null); routeStatus('');
+}
+/** Gelände laden und Höhen (geglättet) aus dem Höhenmodell; GPX-Höhen nur, wo das Modell nichts hat. */
+async function routeTerrain(job) {
+  const R = route, { proj } = R;
+  routeStatus(t('routeLoading'));
+  R.E = new Float64Array(R.pts.length); R.N = new Float64Array(R.pts.length);
+  let e0 = Infinity, n0 = Infinity, e1 = -Infinity, n1 = -Infinity;
+  R.pts.forEach((p, i) => { const c = proj.fromLatLon(p.lat, p.lon); R.E[i] = c.E; R.N[i] = c.N; e0 = Math.min(e0, c.E); e1 = Math.max(e1, c.E); n0 = Math.min(n0, c.N); n1 = Math.max(n1, c.N); });
+  const pad = 300, bbox = [e0 - pad, n0 - pad, e1 + pad, n1 + pad];
+  const px = Math.max(minPx(), Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 3000);
+  const terrain = isCH()
+    ? await loadTerrainLod(bbox, await pyramid(), { rMax: R_MAX, lod: areaLod(px), onProgress: (n, tot) => routeStatus(`${t('routeLoading')} ${n}/${tot}`) })
+    : await loadTerrainWorld(bbox, proj, { rMax: R_MAX, lod: lodWorldForPixelSize(px) });
+  if (job !== routeJob) return;
+  R.terrain = terrain; R.center = { E: (bbox[0] + bbox[2]) / 2, N: (bbox[1] + bbox[3]) / 2 };
+  const raw = R.pts.map((p, i) => { const z = terrain.ground.sample(R.E[i], R.N[i]); return z > -1000 ? z : p.ele ?? 0; });
+  R.z = smoothEle(raw, ROUTE_STEP, 50);
+  R.zObs = Float64Array.from(raw, z => z + ROUTE_EYE);
+  const c = climb(R.z); R.up = c.up; R.down = c.down;
+  const r = routeRenderer();
+  r.setTerrain(terrain, R.center);
+  const n = R.pts.length, w = Math.min(n, 1024), h = Math.ceil(n / w), coords = new Float64Array(2 * w * h);
+  for (let k = 0; k < w * h; k++) { const i = Math.min(k, n - 1); coords[2 * k] = R.E[i]; coords[2 * k + 1] = R.N[i]; }
+  r.setGrid({ w, h, coords });
+}
+/** Sonnentabelle für das gewählte Datum: alle 5 min, je Punkt 0 Sonne unter Horizont, 1 Schatten, 2 Sonne. */
+function routeTable(job) {
+  const R = route;
+  if (!R?.terrain) return;
+  routeStatus(t('routeSun'));
+  const r = routeRenderer(), n = R.pts.length, mid = R.pts[Math.floor(n / 2)];
+  setTZ(mid.lat, mid.lon);
+  const t0 = dayStart($('date').value), times = [], lit = [];
+  for (let m = 0; m < 1440; m += STEP_MIN) {
+    const u = t0 + 60 * m, s = sunPositionGridGrad(u, R.center.E, R.center.N, R.proj);
+    times.push(u);
+    if (s.el < -1.5) { lit.push(new Uint8Array(n)); continue; }
+    const mask = r.litMask(s.az, s.el, { rMax: R_MAX, grad: s.grad, eye: ROUTE_EYE });
+    const row = new Uint8Array(n);
+    for (let i = 0; i < n; i++) row[i] = s.el < -0.833 ? 0 : mask[i] ? 2 : 1;
+    lit.push(row);
+  }
+  if (job !== routeJob) return;
+  R.table = { date: $('date').value, times, lit };
+  routeStatus('');
+  routeUpdate();
+}
+/** Zeitplan und Zustände neu (schnell): bei Startzeit, Aktivität, Tempo, Nebel. */
+function routeUpdate() {
+  const R = route;
+  if (!R?.table || !R.z) return;
+  if (R.table.date !== $('date').value) { routeTable(routeJob); return; }
+  const act = $('act').value, A = ACTIVITIES[act];
+  const v = Math.min(A.vMax, Math.max(A.vMin, +$('speed').value || A.v));
+  const tl = timeline(R.pts, act, v, R.z);
+  const [hh, mm] = ($('start').value || '09:00').split(':').map(Number);
+  const start = dayStart($('date').value) + 60 * (hh * 60 + mm);
+  const at = Array.from(tl, x => start + x);
+  const fogAt = routeFogAt(R);
+  R.st = routeStates(R.table.times, R.table.lit, at, fogAt);
+  R.at = at;
+  const mins = stateMinutes(R.st, at), dur = Math.round(tl[tl.length - 1] / 60);
+  $('route-sum').innerHTML = t('routeSum', { km: (R.pts[R.pts.length - 1].d / 1000).toFixed(1), up: Math.round(R.up), down: Math.round(R.down), dur: fmtDur(dur), a: fmtTime(at[0]), b: fmtTime(at[at.length - 1]) })
+    + '<br>' + [[2, 'rSun', '☀︎'], [1, 'rShade', '◐'], [3, 'rFog', '☁︎'], [0, 'rNight', '☾']].filter(([k]) => mins[k] > 0)
+      .map(([k, key, sym]) => `<span style="color:${RC[k]}">${sym}</span> ${fmtDur(mins[k])} ${t(key)}`).join(' · ');
+  $('route-legend').innerHTML = [[2, 'rSun'], [1, 'rShade'], [3, 'rFog'], [0, 'rNight']].filter(([k]) => R.st.includes(k))
+    .map(([k, key]) => `<span class="sq" style="background:${RC[k]}"></span>${t(key)}`).join('') + `<span class="mut">&nbsp;· ${t('routeNote')}</span>`;
+  mv.setRoute(routeFeatures(R.st));
+  routeChart();
+}
+/** Nebel am Routenpunkt (Schweiz, Schalter an): Punkthöhe gegen Nebelobergrenze. */
+function routeFogAt(R) {
+  if (!fogWanted()) return null;
+  fogRefresh();
+  if (!fog.idx) return null;
+  const g = fog.idx.grid;
+  return (i, u) => {
+    const hp = hourPair(fog.idx.hours, u);
+    if (!hp) return null;
+    const A = fog.fields[hp.i0], B = fog.fields[hp.i1];
+    if (!A || !B) { fogLoadHour(hp.i0); fogLoadHour(hp.i1); return null; }
+    const p = R.pts[i], fx = (p.lon - g.lon0) / g.d, fy = (g.lat0 - p.lat) / g.d;
+    const top = mixTop(sampleTop(A, g.nx, g.ny, fx, fy), sampleTop(B, g.nx, g.ny, fx, fy), hp.f);
+    return top > 0 && R.zObs[i] < top;
+  };
+}
+function routeFeatures(st) {
+  const P = route.pts, feats = [];
+  if (!st) return { type: 'FeatureCollection', features: [{ type: 'Feature', properties: { c: '#d9822b' }, geometry: { type: 'LineString', coordinates: P.map(p => [p.lon, p.lat]) } }] };
+  for (let i = 0; i < P.length - 1;) {
+    let j = i; while (j < P.length - 1 && st[j] === st[i]) j++;
+    feats.push({ type: 'Feature', properties: { c: RC[st[i]] }, geometry: { type: 'LineString', coordinates: P.slice(i, j + 1).map(p => [p.lon, p.lat]) } });
+    i = j;
+  }
+  return { type: 'FeatureCollection', features: feats };
+}
+/** Höhenprofil über die Distanz, Fläche nach Zustand eingefärbt, Uhrzeiten oben. */
+function routeChart() {
+  const R = route, W = 640, H = 150, L = 34, B = 18, T = 16, Rr = 6, n = R.pts.length, dTot = R.pts[n - 1].d;
+  let zmin = Math.min(...R.z), zmax = Math.max(...R.z);
+  const pad = Math.max(20, (zmax - zmin) * 0.1); zmin -= pad; zmax += pad;
+  const x = d => L + (d / dTot) * (W - L - Rr), y = z => H - B - (z - zmin) / (zmax - zmin) * (H - B - T);
+  let bars = '';
+  for (let i = 0; i < n - 1;) {
+    let j = i; while (j < n - 1 && R.st[j] === R.st[i]) j++;
+    let d = `M${x(R.pts[i].d).toFixed(1)},${y(zmin).toFixed(1)}`;
+    for (let k = i; k <= j; k++) d += `L${x(R.pts[k].d).toFixed(1)},${y(R.z[k]).toFixed(1)}`;
+    d += `L${x(R.pts[j].d).toFixed(1)},${y(zmin).toFixed(1)}Z`;
+    bars += `<path d="${d}" fill="${RC[R.st[i]]}" opacity=".85"/>`;
+    i = j;
+  }
+  let axes = '';
+  const zs = [10, 20, 50, 100, 200, 500].find(s => (zmax - zmin) / s <= 5) ?? 1000;
+  for (let z = Math.ceil(zmin / zs) * zs; z <= zmax; z += zs) axes += `<line x1="${L}" x2="${W - Rr}" y1="${y(z).toFixed(1)}" y2="${y(z).toFixed(1)}" stroke="#e6e6e0"/><text x="${L - 3}" y="${(y(z) + 3).toFixed(1)}" font-size="10" text-anchor="end" fill="#5d6a62">${z}</text>`;
+  const ks = [1, 2, 5, 10, 20, 50].find(s => dTot / 1000 / s <= 8) ?? 100;
+  for (let k = 0; k <= dTot / 1000; k += ks) axes += `<text x="${x(k * 1000).toFixed(1)}" y="${H - 4}" font-size="10" text-anchor="middle" fill="#5d6a62">${k} km</text>`;
+  // Uhrzeiten oben: volle Stunden
+  let ticks = '';
+  for (let i = 1; i < n; i++) {
+    const a = Math.floor(R.at[i - 1] / 3600), b = Math.floor(R.at[i] / 3600);
+    if (b > a) { const xx = x(R.pts[i].d).toFixed(1); ticks += `<line x1="${xx}" x2="${xx}" y1="${T - 2}" y2="${H - B}" stroke="#3d4a42" stroke-opacity=".25"/><text x="${xx}" y="${T - 5}" font-size="10" text-anchor="middle" fill="#3d4a42">${fmtTime(b * 3600).slice(0, 2)}h</text>`; }
+  }
+  $('route-chart').innerHTML = axes + bars + `<path d="${R.z.reduce((s, z, i) => s + (i ? 'L' : 'M') + x(R.pts[i].d).toFixed(1) + ',' + y(z).toFixed(1), '')}" fill="none" stroke="#2b3530" stroke-width="1.2"/>` + ticks;
+}
+function startFromRange() {
+  const m = +$('start-range').value;
+  $('start').value = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+$('gpx').onchange = async () => { const f = $('gpx').files?.[0]; if (f) loadRoute(await f.text()); };
+$('route-clear').onclick = clearRoute;
+$('act').onchange = () => { setActivity($('act').value); store.set('routeAct', $('act').value); store.set('routeSpeed', +$('speed').value); routeUpdate(); };
+$('speed').onchange = () => { store.set('routeSpeed', +$('speed').value); routeUpdate(); };
+$('start').onchange = () => {
+  const [h, m] = ($('start').value || '09:00').split(':').map(Number); $('start-range').value = h * 60 + m;
+  store.set('routeStart', $('start').value); routeUpdate();
+};
+$('start-range').oninput = () => { startFromRange(); routeUpdate(); };
+$('start-range').onchange = () => store.set('routeStart', $('start').value);
+setActivity(store.get('routeAct') ?? 'hike', true);
+$('speed').value = store.get('routeSpeed') ?? ACTIVITIES[$('act').value].v;
+if (store.get('routeStart')) { $('start').value = store.get('routeStart'); $('start').onchange(); }
+{ let txt = null; try { txt = localStorage.getItem('routeGpx'); } catch { } if (txt) loadRoute(txt, { fit: false }); }
+
 function switchLang(l) {
   if (l === LANG) return;
   setLang(l); showLang();

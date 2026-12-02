@@ -81,3 +81,13 @@ body.has-profile #sbtn { top:calc(var(--ph, 0px) + 16px); }
 #clouds { margin-top:4px; color:#3d4a5a; }
 #clouds .src { color:var(--mut); }
 .plegend .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px; }
+
+/* Route */
+#route-box { margin-top:6px; border-top:1px solid #e3e3dc; padding-top:6px; }
+.filebtn { display:inline-flex; align-items:center; padding:8px 14px; border:1px solid #d6d6cf; border-radius:10px; background:#fff; cursor:pointer; }
+.route-set { flex-wrap:wrap; gap:8px; }
+.route-set input[type=number] { width:4.5em; }
+#start-range { flex:1; min-width:120px; }
+#route-sum { margin:4px 0; }
+#route-chart { width:100%; height:120px; display:block; touch-action:none; }
+.plegend .sq { display:inline-block; width:12px; height:10px; border-radius:2px; margin-left:6px; }

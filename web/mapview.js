@@ -254,6 +254,7 @@ export class MapView {
     const sid = `shadow-${id}`;
     this.map.addSource(sid, { type: 'canvas', canvas, coordinates: coords, animate: false });
     this.map.addLayer({ id: sid, type: 'raster', source: sid, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+    for (const r of ['route-casing', 'route']) if (this.map.getLayer(r)) this.map.moveLayer(r); // Route bleibt sichtbar
     this.overlays.set(id, this.map.getSource(sid));
     this.overlayChanged(id);
   }
@@ -276,6 +277,27 @@ export class MapView {
       this.map.addLayer({ id: 'outline', type: 'line', source: 'outline', paint: { 'line-color': '#ffffff', 'line-width': 1.5, 'line-opacity': 0.8, 'line-dasharray': [3, 2] } });
     }
     if (this.map.getLayer('outline')) this.map.moveLayer('outline'); // zuoberst
+  }
+
+  /** Route als farbige Linie: fc = GeoJSON-FeatureCollection aus LineStrings mit properties.c (Farbe); null = entfernen. */
+  async setRoute(fc, fit = false) {
+    await this.ready;
+    const data = fc ?? { type: 'FeatureCollection', features: [] };
+    const src = this.map.getSource('route');
+    if (src) src.setData(data);
+    else {
+      this.map.addSource('route', { type: 'geojson', data });
+      this.map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': '#ffffff', 'line-width': 7, 'line-opacity': 0.9 } });
+      this.map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: { 'line-color': ['get', 'c'], 'line-width': 4 } });
+    }
+    for (const id of ['route-casing', 'route']) if (this.map.getLayer(id)) this.map.moveLayer(id); // über den Schatten
+    if (fit && fc?.features.length) {
+      let w = 180, e = -180, s = 90, n = -90;
+      for (const f of fc.features) for (const [x, y] of f.geometry.coordinates) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
+      this.map.fitBounds([[w, s], [e, n]], { padding: 40, duration: 0, maxZoom: 15 });
+    }
   }
 
   /** Ebene id entfernen (ohne id: alle). */

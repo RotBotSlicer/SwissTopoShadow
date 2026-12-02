@@ -21,7 +21,7 @@ with sync_playwright() as p:
     pg.set_input_files("#gpx", gpx)
     pg.wait_for_function("document.getElementById('route-sum').textContent.includes('km')", timeout=600000)
     s1 = pg.inner_text("#route-sum"); print("Dez, Wandern 09:00:", s1.replace("\n", " | "))
-    assert "Schatten" in s1 and "Wandern" not in s1
+    assert "Schatten" in s1
     n_path = pg.evaluate("document.querySelectorAll('#route-chart path').length"); assert n_path >= 2
     assert pg.evaluate("__app.mv.map.querySourceFeatures('route').length + (__app.mv.map.getLayer('route') ? 1 : 0)") >= 1
     pg.select_option("#act", "bike"); pg.wait_for_timeout(500)

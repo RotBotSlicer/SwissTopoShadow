@@ -1,0 +1,19 @@
+name: Nebel-Vorschau (Kontrolle)
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: |
+          pip install numpy scipy pillow eccodes eccodeslib
+          python tools/fog_build.py out --preview
+      - name: Ergebnis auf Zweig fog-preview
+        run: |
+          cd out && git init -q -b fog-preview && git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "Nebel-Vorschau"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fog-preview

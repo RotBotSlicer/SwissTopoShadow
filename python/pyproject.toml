@@ -6,7 +6,7 @@ requires-python = ">=3.10"
 dependencies = ["numpy", "scipy", "pandas", "pyproj", "rasterio"]
 
 [project.optional-dependencies]
-test = ["pytest", "pvlib"]
+test = ["pytest", "pvlib", "pillow"]
 
 [build-system]
 requires = ["setuptools>=61"]

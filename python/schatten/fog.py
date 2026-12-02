@@ -93,6 +93,18 @@ def estimate_fog_top(clcl: np.ndarray, hs: np.ndarray, limit: float = FOG_LIMIT,
     return np.clip(np.nan_to_num(out), 0, 65535).astype(np.float32)
 
 
+def preview_png(path, top, clcl, hs):
+    """Kontrollbild: Gelände grau, tiefe Bewölkung blau, Gelände unter der Obergrenze violett."""
+    from PIL import Image
+    g = np.clip((np.nan_to_num(hs) - 200) / 3000, 0, 1)
+    rgb = np.dstack([g, g, g]) * 200 + 40
+    c = np.nan_to_num(clcl) / 100
+    rgb[..., 2] += c * 60
+    infog = (top > 0) & (np.nan_to_num(hs) < top)
+    rgb[infog] = [150, 110, 200]
+    Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8)).resize((top.shape[1] * 2, top.shape[0] * 2)).save(path)
+
+
 def encode_png(top: np.ndarray, clcl: np.ndarray) -> bytes:
     from PIL import Image
     t = np.round(np.clip(top, 0, 65535)).astype(np.uint16)
@@ -146,8 +158,11 @@ def latest_complete_run(var="CLCL", need=34):
     for f in items:
         runs.setdefault(f["properties"]["forecast:reference_datetime"], []).append(f)
     for ref in sorted(runs, reverse=True):
-        if len({horizon_h(f["properties"]["forecast:horizon"]) for f in runs[ref]}) >= need:
-            return ref, sorted(runs[ref], key=lambda f: horizon_h(f["properties"]["forecast:horizon"]))
+        by_h = {}
+        for f in sorted(runs[ref], key=lambda f: f["properties"].get("updated", "")):
+            by_h[horizon_h(f["properties"]["forecast:horizon"])] = f  # doppelte Einträge: neuster zählt
+        if len(by_h) >= need:
+            return ref, [by_h[k] for k in sorted(by_h)]
     raise RuntimeError("kein vollständiger Modelllauf gefunden")
 
 
@@ -222,7 +237,7 @@ class Regrid:
         return out.reshape(self.shape)
 
 
-def build(out_dir: str, grid: Grid = Grid()):
+def build(out_dir: str, grid: Grid = Grid(), preview: bool = False):
     import os
     os.makedirs(out_dir, exist_ok=True)
     ref, items = latest_complete_run()
@@ -243,6 +258,8 @@ def build(out_dir: str, grid: Grid = Grid()):
         name = f"h{horizon_h(p['forecast:horizon']):02d}.png"
         with open(os.path.join(out_dir, name), "wb") as fh:
             fh.write(encode_png(top, cl))
+        if preview:
+            preview_png(os.path.join(out_dir, f"preview_{name}"), top, cl, hs)
         hours.append({"t": t, "file": name, "fog": round(float((top > 0).mean()), 3)})
     idx = {"run": ref, "made": int(time.time()), "grid": grid.meta(), "hours": hours,
            "source": "MeteoSchweiz ICON-CH1-EPS (Kontrolllauf), tiefe Bewölkung CLCL"}

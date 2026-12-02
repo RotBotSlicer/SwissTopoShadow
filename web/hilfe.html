@@ -72,7 +72,7 @@
   <dt>Wanderwege</dt>
   <dd>Blendet die Wanderwege von swisstopo über Karte und Luftbild ein oder aus.</dd>
   <dt>Nebel und Wolken (Prognose)</dt>
-  <dd>Für heute und die nächsten Tage (bis etwa 5 Tage) holt die App am gewählten Punkt die Wolkenprognose – in der Schweiz aus dem Modell ICON-CH1/CH2 von MeteoSchweiz. Darunter steht, wie viel der berechneten Sonnenzeit voraussichtlich unter Nebel bzw. tiefen Wolken (violett) oder bei dichter Bewölkung (grau) liegt; im Profil ist die Sonnenbahn entsprechend eingefärbt. Ausgeschaltet wird nichts abgefragt.</dd>
+  <dd>Für heute und die nächsten Tage (bis etwa 5 Tage) holt die App am gewählten Punkt die Wolkenprognose – in der Schweiz aus dem Modell ICON-CH1/CH2 von MeteoSchweiz. Darunter steht, wie viel der berechneten Sonnenzeit voraussichtlich unter Nebel bzw. tiefen Wolken (violett) oder bei dichter Bewölkung (grau) liegt; im Profil ist die Sonnenbahn entsprechend eingefärbt. Nach dem Rechnen eines Ausschnitts (Schweiz) liegt zudem das erwartete <b>Nebelmeer</b> violett-weiss auf der Karte, passend zur Uhrzeit des Zeitschiebers: Aus der Prognose von MeteoSchweiz wird alle 3 Stunden die Nebelobergrenze geschätzt, und alles Gelände darunter gilt als im Nebel (keine direkte Sonne). Ausgeschaltet wird nichts abgefragt.</dd>
   <dt>3D-Gebäude</dt>
   <dd>Zeigt in 3D die Gebäude von swissBUILDINGS3D (nur Schweiz). Sie werden nach dem Sonnenstand beleuchtet, und nach dem Rechnen liegt der berechnete Schatten auch auf den Häusern: Dächer genau, Wände genähert (aus Dachrand und Boden vor der Wand). Die Hausschatten am Boden kommen aus „Wald und Gebäude“.</dd>
   <dt>Höhe über Boden (beim Punkt)</dt>
@@ -114,7 +114,7 @@
   <li>Gerechnet wird nur <b>direkte Sonne</b> – keine Wolken, kein Nebel, kein Streulicht.</li>
   <li>Schweiz: Gelände 2 m (swissALTI3D), weiter weg 10–160 m. Im Vergleich zur vollen 2-m-Rechnung stimmen bei 10 m rund 98 % der Schattenpixel überein.</li>
   <li>Wald und Gebäude stammen aus Laserscanning-Daten mit einem bestimmten Aufnahmedatum; gefällte Bäume oder neue Häuser fehlen bzw. sind noch drin. Laubbäume werden im Winter wie im Sommer als undurchsichtig behandelt.</li>
-  <li>Die Wolkenprognose ist eine Wettervorhersage mit rund 1 km Auflösung. Gerade Hochnebel und seine Obergrenze sind schwer vorherzusagen; an Hängen und auf Hügeln nahe der Nebelgrenze kann sie deutlich danebenliegen.</li>
+  <li>Die Wolkenprognose ist eine Wettervorhersage mit rund 1 km Auflösung. Gerade Hochnebel und seine Obergrenze sind schwer vorherzusagen; an Hängen und auf Hügeln nahe der Nebelgrenze kann sie deutlich danebenliegen. Die Nebelobergrenze in der Karte ist zusätzlich geschätzt (aus dem Rand der Nebelfläche am Hang); die Sonnenstunden-Karte berücksichtigt den Nebel noch nicht.</li>
   <li>Weltweit (Copernicus, 30 m) liegen die Zeiten in offenem Gelände meist wenige Minuten daneben, in engen Tälern und Schluchten auch 30 Minuten und mehr. Das Modell enthält Wald und Gebäude nur grob.</li>
   <li>Die Ergebnisse sind Berechnungen und können von der Wirklichkeit abweichen – siehe <a href="#de-legal">Haftung</a>.</li>
 </ul>
@@ -200,7 +200,7 @@
   <dt>Hiking trails</dt>
   <dd>Shows or hides the swisstopo hiking trails on map and aerial imagery.</dd>
   <dt>Fog and clouds (forecast)</dt>
-  <dd>For today and the next days (up to about 5 days) the app fetches the cloud forecast for the chosen point – in Switzerland from the MeteoSwiss ICON-CH1/CH2 model. Below the sun time it shows how much of it is expected under fog or low clouds (violet) or overcast skies (grey); in the profile the sun path is coloured accordingly. When switched off, nothing is requested.</dd>
+  <dd>For today and the next days (up to about 5 days) the app fetches the cloud forecast for the chosen point – in Switzerland from the MeteoSwiss ICON-CH1/CH2 model. Below the sun time it shows how much of it is expected under fog or low clouds (violet) or overcast skies (grey); in the profile the sun path is coloured accordingly. After computing an area (Switzerland), the expected <b>sea of fog</b> is also shown in violet-white on the map, matching the time slider: every 3 hours the fog top is estimated from the MeteoSwiss forecast, and all terrain below it counts as in fog (no direct sun). When switched off, nothing is requested.</dd>
   <dt>3D buildings</dt>
   <dd>Shows the swissBUILDINGS3D buildings in 3D (Switzerland only). They are lit according to the sun position, and once computed, the shadow also falls on the buildings: roofs exactly, walls approximately (from the roof edge and the ground in front of the wall). Building shadows on the ground come from “Forest and buildings”.</dd>
   <dt>Height above ground (at the point)</dt>
@@ -242,7 +242,7 @@
   <li>Only <b>direct sun</b> is computed – no clouds, fog or diffuse light.</li>
   <li>Switzerland: terrain 2 m (swissALTI3D), further away 10–160 m. Compared with a full 2 m computation, about 98 % of shadow pixels agree at 10 m.</li>
   <li>Forest and buildings come from laser scanning on a given date; felled trees or new houses may be missing or still present. Deciduous trees are treated as opaque in winter as in summer.</li>
-  <li>The cloud forecast is a weather prediction at about 1 km resolution. Low stratus (fog) and its top are hard to predict; on slopes and hills near the fog top it can be clearly off.</li>
+  <li>The cloud forecast is a weather prediction at about 1 km resolution. Low stratus (fog) and its top are hard to predict; on slopes and hills near the fog top it can be clearly off. The fog top on the map is additionally estimated (from where the fog meets the slopes); the sun-hours map does not include fog yet.</li>
   <li>Worldwide (Copernicus, 30 m), times in open terrain are usually a few minutes off, in narrow valleys and gorges 30 minutes or more. The model contains forest and buildings only roughly.</li>
   <li>Results are computations and can differ from reality – see <a href="#en-legal">Disclaimer</a>.</li>
 </ul>

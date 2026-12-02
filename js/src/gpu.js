@@ -6,15 +6,17 @@ import { R_EARTH, K_REFRACTION, gridCoords } from './horizon.js';
 import { NODATA_Z } from './raster.js';
 
 const MAX_LEVELS = 7;
-// Textureinheiten: 0..6 Levels, 7 Koordinaten, 8 Summe (Anzeige), 9 Zwischenspeicher
-const U_COORD = 7, U_ACC = 8, U_FBO = 9;
+// Textureinheiten: 0..6 Levels, 7 Koordinaten, 8 Summe (Anzeige), 9 Zwischenspeicher, 10 Nebelobergrenze
+const U_COORD = 7, U_ACC = 8, U_FBO = 9, U_FOG = 10;
 
 const VS = `#version 300 es
 in vec2 aPos; void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
 
 const FS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
-uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5, uL6, uCoord, uAcc;
+uniform sampler2D uL0, uL1, uL2, uL3, uL4, uL5, uL6, uCoord, uAcc, uFog;
+uniform int uFogOn;
+uniform vec2 uFogOrig; uniform float uFogRes; uniform ivec2 uFogSize; uniform vec4 uFogColor;
 uniform vec2 uOrig[${MAX_LEVELS}];
 uniform float uRes[${MAX_LEVELS}];
 uniform float uUntil[${MAX_LEVELS}];
@@ -61,6 +63,20 @@ float sampleT(vec2 p, int i0) {
   }
   return NOD;
 }
+// Nebelobergrenze am Ort: bilinear nur über Zellen mit Nebel (wie fog.js sampleTop), 0 = kein Nebel
+float fogTop(vec2 p) {
+  vec2 cr = vec2((p.x - uFogOrig.x) / uFogRes - 0.5, (uFogOrig.y - p.y) / uFogRes - 0.5);
+  ivec2 c0 = ivec2(floor(cr)); vec2 f = cr - vec2(c0);
+  float s = 0.0, wt = 0.0;
+  for (int k = 0; k < 4; k++) {
+    ivec2 d = ivec2(k & 1, k >> 1), c = c0 + d;
+    if (c.x < 0 || c.y < 0 || c.x >= uFogSize.x || c.y >= uFogSize.y) continue;
+    float w = (d.x == 1 ? f.x : 1.0 - f.x) * (d.y == 1 ? f.y : 1.0 - f.y);
+    float v = texelFetch(uFog, c, 0).r;
+    if (v > 0.0) { s += v * w; wt += w; }
+  }
+  return wt >= 0.5 ? s / wt : 0.0;
+}
 vec3 ramp(float t) { // Sonnenstunden: blau (0) -> grün -> gelb -> orange (max)
   vec3 c0 = vec3(0.16, 0.20, 0.45), c1 = vec3(0.20, 0.55, 0.55), c2 = vec3(0.95, 0.85, 0.30), c3 = vec3(0.93, 0.45, 0.10);
   t = clamp(t, 0.0, 1.0);
@@ -80,6 +96,10 @@ void main() {
   float uTanEl = uTan0 + de * (1.0 + uTan0 * uTan0);
   float el = uEl0 + de;
   float z0 = sampleL(uGround, p) + uEye; // Standort: Boden-Level
+  if (uFogOn == 1 && uMode == 0) { // im Nebel: keine direkte Sonne, Nebel statt Schatten zeigen
+    float ft = fogTop(p);
+    if (ft > 0.0 && z0 < ft) { o = uFogColor; return; }
+  }
   bool lit = el > -0.0175; // Sonne unter ca. -1°: Nacht
   float r = uRes[0];
   for (int k = 0; k < 8192 && lit; k++) {
@@ -115,9 +135,24 @@ export class ShadowRenderer {
     const loc = gl.getAttribLocation(prog, 'aPos'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
     this.u = new Proxy({}, { get: (c, k) => (c[k] ??= gl.getUniformLocation(prog, k)) });
     for (let i = 0; i < MAX_LEVELS; i++) gl.uniform1i(this.u[`uL${i}`], i);
-    gl.uniform1i(this.u.uCoord, U_COORD); gl.uniform1i(this.u.uAcc, U_ACC);
+    gl.uniform1i(this.u.uCoord, U_COORD); gl.uniform1i(this.u.uAcc, U_ACC); gl.uniform1i(this.u.uFog, U_FOG);
+    gl.uniform1i(this.u.uFogOn, 0);
     this.textures = [];
     this.dummy = this._tex(U_ACC, 1, 1, gl.RGBA8, gl.UNSIGNED_BYTE, new Uint8Array(4)); // Platzhalter für uAcc
+    this.fogTex = this._tex(U_FOG, 1, 1, gl.R32F, gl.FLOAT, new Float32Array(1));
+  }
+
+  /** Nebelobergrenze (m ü. M.) als Raster {x0, y0 (NW-Ecke), res, w, h, top: Float32Array, Zeile 0 = Norden} oder null.
+   *  Wo das Gelände tiefer liegt, zeigt renderShadow Nebel statt Schatten. */
+  setFog(fog, color = [0.80, 0.76, 0.93, 0.78]) {
+    const gl = this.gl;
+    if (!fog?.any) { gl.uniform1i(this.u.uFogOn, 0); return; }
+    if (this.fogTex) gl.deleteTexture(this.fogTex);
+    this.fogTex = this._tex(U_FOG, fog.w, fog.h, gl.R32F, gl.FLOAT, fog.top);
+    gl.uniform1i(this.u.uFogOn, 1);
+    gl.uniform2f(this.u.uFogOrig, fog.x0 - this.ref.E, fog.y0 - this.ref.N);
+    gl.uniform1f(this.u.uFogRes, fog.res); gl.uniform2i(this.u.uFogSize, fog.w, fog.h);
+    gl.uniform4f(this.u.uFogColor, color[0] * color[3], color[1] * color[3], color[2] * color[3], color[3]);
   }
 
   _tex(unit, w, h, fmt, type, data) {

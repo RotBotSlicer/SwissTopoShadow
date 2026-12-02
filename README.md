@@ -15,6 +15,10 @@ Schattenwurf durch das Gelände über den Tagesverlauf, berechnet aus den Höhen
 - **Nebel und Wolken (Prognose, Schalter):** für heute bis etwa +5 Tage am Punkt die Wolkenprognose von Open-Meteo
   (Schweiz: MeteoSchweiz ICON-CH1/CH2); Sonnenzeit aufgeteilt in Nebel/tiefe Wolken (violett) und bewölkt (grau),
   im Profil als Band entlang der Sonnenbahn. Ausgeschaltet keine Abfrage.
+- **Nebelmeer in der Karte (Schweiz):** Die GitHub Action `pages.yml` lädt alle 3 h den neusten Lauf ICON-CH1-EPS
+  (MeteoSchweiz Open Data, tiefe Bewölkung CLCL), schätzt daraus die Nebelobergrenze (`python/schatten/fog.py`) und legt
+  je Stunde ein PNG unter `fog/` ab. Die App färbt im gerechneten Ausschnitt alles Gelände unter der Obergrenze violett-weiss.
+  Kontrolle: Workflow „Nebel-Vorschau“ schreibt die Daten samt Vorschaubildern in den Zweig `fog-preview`.
 - **3D-Gebäude (Schweiz):** swissBUILDINGS3D als 3D Tiles von swisstopo, gezeichnet mit deck.gl; nur in 3D, ab mittlerer Zoomstufe. Beleuchtung nach Sonnenstand; der berechnete Schatten (Berge, Nachbarhäuser) liegt auch auf den Häusern – Dächer aus einer Schattenkarte mit Standort auf der Oberfläche, Wände genähert.
 - **3D-Steuerung:** Knöpfe rechts zum Drehen und Kippen (tippen = Schritt, halten = fortlaufend); Trackpad am Mac:
   zwei Finger drehen, ⇧ + scrollen kippt, ⌥ + scrollen dreht; Handy: zwei Finger drehen und kippen.

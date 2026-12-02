@@ -207,21 +207,25 @@ function cloudsForPoint(lat, lon, times, lit) {
   if (!e || Date.now() - e.at > CLOUD_TTL) {
     e = { at: Date.now(), data: null, err: false };
     cloudCache.set(url, e);
-    fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-      .then(j => { e.data = parseClouds(j); }).catch(err => { console.warn('Wolkenprognose:', err); e.err = true; })
+    const get = u => fetch(u).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(parseClouds);
+    // Schweizer Modell ohne brauchbare Werte (z. B. Variable fehlt) → Standardmodell von Open-Meteo
+    get(url).then(c => (swiss && !c.low.some(v => v != null) ? get(cloudUrl(lat, lon, false)) : c))
+      .then(c => { e.data = c; }).catch(err => { console.warn('Wolkenprognose:', err); e.err = true; })
       .finally(() => { if (pointTerrain?.lat === lat && pointTerrain?.lon === lon) renderPoint(); });
     return null;
   }
   const src = `<span class="src">${t(swiss ? 'cloudsCH' : 'cloudsWorld')}</span>`;
   if (e.err) { box.innerHTML = `<span class="src">${t('cloudNA')}</span>`; box.hidden = false; return null; }
-  if (!e.data) return null; // lädt noch
+  if (!e.data) { box.innerHTML = `<span class="src">${t('cloudLoading')}</span>`; box.hidden = false; return null; } // lädt noch
   const sp = splitSun(times, lit, e.data);
-  if (!sp) return null;
+  if (!sp) { box.innerHTML = `${t('cloudNoDay')}<br>${src}`; box.hidden = false; return null; }
   const parts = [];
   if (sp.fog) parts.push('☁︎ ' + t('cloudFog', { t: fmtDur(sp.fog) }));
   if (sp.cloudy) parts.push('☁︎ ' + t('cloudCloudy', { t: fmtDur(sp.cloudy) }));
   box.innerHTML = (parts.length ? parts.join('<br>') : (lit.some(Boolean) ? t('cloudClear') : '')) + (parts.length || lit.some(Boolean) ? '<br>' : '') + src;
   box.hidden = false;
+  const short = [sp.fog && `☁︎ ${fmtDur(sp.fog)} ${t('lgFog')}`, sp.cloudy && `☁︎ ${fmtDur(sp.cloudy)} ${t('lgCloudy')}`].filter(Boolean);
+  if (short.length) $('psum').textContent += ' · ' + short.join(', ');
   return sp;
 }
 
@@ -289,7 +293,7 @@ function drawChart(az, h, times, E, N, lit, proj, pt = {}) {
   $('lg-obj').innerHTML = `<span class="sw sw-ter"></span>${t('terrain')}`
     + (has(1) ? `<span class="sw sw-tree"></span>${t('trees')}` : '') + (has(2) ? `<span class="sw sw-bld"></span>${t('buildings')}` : '');
   const cc = pt.cloudCls, hasC = k => cc && suns.some((p, i) => p.el > -0.5 && cc[i] === k);
-  $('lg-cloud').innerHTML = cc && (hasC(1) || hasC(2)) ? `<span class="dot" style="background:${CLOUD_DOT[0]}"></span>${t('lgSunDot')}`
+  $('lg-cloud').innerHTML = cc ? `<span class="dot" style="background:${CLOUD_DOT[0]}"></span>${t(hasC(1) || hasC(2) ? 'lgSunDot' : 'lgClear')}`
     + (hasC(1) ? `<span class="dot" style="background:${CLOUD_DOT[1]}"></span>${t('lgCloudy')}` : '')
     + (hasC(2) ? `<span class="dot" style="background:${CLOUD_DOT[2]}"></span>${t('lgFog')}` : '') : '';
   $('lg-day').textContent = fd($('date').value); $('lg-sum').textContent = t('longestOn', { d: fd(ex.long) }); $('lg-win').textContent = t('shortestOn', { d: fd(ex.short) });

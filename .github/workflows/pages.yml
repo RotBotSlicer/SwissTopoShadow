@@ -3,6 +3,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    # Nebelprognose: ICON-CH1 läuft alle 3 h und ist ~2 h später verfügbar
+    - cron: "25 2-23/3 * * *"
 permissions:
   contents: read
   pages: write
@@ -19,6 +22,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: tools/build_site.sh
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Nebelprognose (MeteoSchweiz ICON-CH1)
+        continue-on-error: true   # ohne Nebel-Daten wird die Seite trotzdem veröffentlicht
+        run: |
+          pip install numpy scipy pillow eccodes eccodeslib
+          python tools/fog_build.py _site/fog
+      - uses: actions/upload-artifact@v4   # zur Kontrolle (2 Tage)
+        if: always()
+        with: { name: fog, path: _site/fog, retention-days: 2, if-no-files-found: ignore }
       - uses: actions/configure-pages@v5
         with:
           enablement: true

@@ -6,6 +6,7 @@ import { loadTerrainWorld, lodWorldForPixelSize } from './lib/copernicus.js';
 import { pointHorizonDetail, litTimeline, intervals } from './lib/horizon.js';
 import { loadBuildingMask } from './lib/buildings.js';
 import { searchPlaces } from './lib/search.js';
+import { cloudUrl, parseClouds, splitSun } from './lib/clouds.js';
 import { sunPosition, sunPositionGrid, sunPositionGridGrad } from './lib/sun.js';
 import { LV95, localTM } from './lib/coords.js';
 import { mercatorGrid, gridSizeFor } from './lib/area.js';
@@ -186,7 +187,42 @@ function renderPoint() {
   $('canopy').textContent = !isCH() ? t('copNote') : cp == null ? t('noSurface')
     : cp > 3 ? (eyeHeight() > cp ? t('aboveCanopy', { h: Math.round(cp) }) : t('underCanopy', { h: Math.round(cp) })) : t('withSurface');
   $('psum').textContent = `${$('summary').textContent} · ${intervals(times, lit).map(([a, b]) => `${fmtTime(a)}–${fmtTime(b)}`).join(', ') || '–'}`;
-  drawChart(az, h, times, E, N, lit, proj, pointTerrain);
+  const wx = cloudsForPoint(lat, lon, times, lit);
+  drawChart(az, h, times, E, N, lit, proj, { ...pointTerrain, cloudCls: wx?.cls });
+}
+
+// ------------------------------------------------------------ Wolken- und Nebelprognose am Punkt
+// Nur für Tage mit Prognose (gestern bis +5 Tage). Abfrage bei Open-Meteo (Schweiz: ICON-CH1/CH2 von MeteoSchweiz),
+// Koordinaten auf ≈ 1 km gerundet, 30 min zwischengespeichert. Die Sonne selbst bleibt die eigene Horizontrechnung.
+const cloudCache = new Map();
+const CLOUD_TTL = 30 * 60 * 1000;
+function fmtDur(min) { return min >= 60 ? `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')} min` : `${min} min`; }
+function cloudsForPoint(lat, lon, times, lit) {
+  const box = $('clouds'), now = Date.now() / 1000;
+  box.hidden = true;
+  if (!$('cloudsOn').checked) return null; // ausgeschaltet: nichts abfragen, nichts zeigen
+  if (times[0] < now - 2 * 86400 || times[0] > now + 5.5 * 86400) return null; // keine Prognose für diesen Tag
+  const swiss = isCH(), url = cloudUrl(lat, lon, swiss);
+  let e = cloudCache.get(url);
+  if (!e || Date.now() - e.at > CLOUD_TTL) {
+    e = { at: Date.now(), data: null, err: false };
+    cloudCache.set(url, e);
+    fetch(url).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(j => { e.data = parseClouds(j); }).catch(err => { console.warn('Wolkenprognose:', err); e.err = true; })
+      .finally(() => { if (pointTerrain?.lat === lat && pointTerrain?.lon === lon) renderPoint(); });
+    return null;
+  }
+  const src = `<span class="src">${t(swiss ? 'cloudsCH' : 'cloudsWorld')}</span>`;
+  if (e.err) { box.innerHTML = `<span class="src">${t('cloudNA')}</span>`; box.hidden = false; return null; }
+  if (!e.data) return null; // lädt noch
+  const sp = splitSun(times, lit, e.data);
+  if (!sp) return null;
+  const parts = [];
+  if (sp.fog) parts.push('☁︎ ' + t('cloudFog', { t: fmtDur(sp.fog) }));
+  if (sp.cloudy) parts.push('☁︎ ' + t('cloudCloudy', { t: fmtDur(sp.cloudy) }));
+  box.innerHTML = (parts.length ? parts.join('<br>') : (lit.some(Boolean) ? t('cloudClear') : '')) + (parts.length || lit.some(Boolean) ? '<br>' : '') + src;
+  box.hidden = false;
+  return sp;
 }
 
 // ------------------------------------------------------------ Profil (Horizont + Sonnenbahnen)
@@ -224,6 +260,7 @@ function extremeDays(year, E, N, proj) {
 }
 
 let chartGeom = null, chartData = null, chartView = null, chartMarkU = null;
+const CLOUD_DOT = ['#e8820c', '#a9a9a2', '#8f6fc0']; // Sonnenpunkte: klar, bewölkt, Nebel/tiefe Wolken (eigene Farbe: violett)
 const CW = 640, CH_ = 230, CL = 30, CB = 22, CT = 6, CR = 6; // Grafikmasse (viewBox) und Ränder
 
 /** Daten fürs Profil vorbereiten (teuer), danach renderChart (bei Zoom/Verschieben nur dieses). */
@@ -244,13 +281,17 @@ function drawChart(az, h, times, E, N, lit, proj, pt = {}) {
   const bare = pt.bare ?? h, cls = pt.cls ?? new Uint8Array(az.length);
   const hz = az.map((a, i) => [rel(a), h[i], bare[i], cls[i]]).sort((p, q) => p[0] - q[0]);
   hz.unshift([hz[hz.length - 1][0] - 360, ...hz[hz.length - 1].slice(1)]); hz.push([hz[1][0] + 360, ...hz[1].slice(1)]); // Rand schliessen
-  chartData = { rel, center, r0, r1, maxEl, hz, sLong, sShort, suns, lit, E, N, proj };
+  chartData = { rel, center, r0, r1, maxEl, hz, sLong, sShort, suns, lit, E, N, proj, ccls: pt.cloudCls ?? null };
   chartView = null;
   renderChart();
   const fd = day => new Date(`${day}T12:00:00Z`).toLocaleDateString(LOCALE(), { day: 'numeric', month: 'numeric', timeZone: 'UTC' });
   const has = k => hz.some(p => p[3] === k && p[0] >= r0 && p[0] <= r1);
   $('lg-obj').innerHTML = `<span class="sw sw-ter"></span>${t('terrain')}`
     + (has(1) ? `<span class="sw sw-tree"></span>${t('trees')}` : '') + (has(2) ? `<span class="sw sw-bld"></span>${t('buildings')}` : '');
+  const cc = pt.cloudCls, hasC = k => cc && suns.some((p, i) => p.el > -0.5 && cc[i] === k);
+  $('lg-cloud').innerHTML = cc && (hasC(1) || hasC(2)) ? `<span class="dot" style="background:${CLOUD_DOT[0]}"></span>${t('lgSunDot')}`
+    + (hasC(1) ? `<span class="dot" style="background:${CLOUD_DOT[1]}"></span>${t('lgCloudy')}` : '')
+    + (hasC(2) ? `<span class="dot" style="background:${CLOUD_DOT[2]}"></span>${t('lgFog')}` : '') : '';
   $('lg-day').textContent = fd($('date').value); $('lg-sum').textContent = t('longestOn', { d: fd(ex.long) }); $('lg-win').textContent = t('shortestOn', { d: fd(ex.short) });
   updateProfileVisibility();
 }
@@ -267,7 +308,7 @@ function chartRange() {
 
 function renderChart() {
   if (!chartData) return;
-  const { rel, center, hz, sLong, sShort, suns, lit, E, N, proj } = chartData;
+  const { rel, center, hz, sLong, sShort, suns, lit, E, N, proj, ccls } = chartData;
   const { a0, a1, e0, e1, k } = chartRange();
   const W = CW, H = CH_, L0 = CL, B = CB, T = CT, R = CR;
   const x = r => L0 + (r - a0) / (a1 - a0) * (W - L0 - R), y = e => H - B - (e - e0) / (e1 - e0) * (H - B - T);
@@ -289,6 +330,16 @@ function renderChart() {
     i = j + 1;
   }
   const line = list => { let s = '', prev = null; list.forEach(p => { if (p.el < -0.5) { prev = null; return; } const r = rel(p.az); s += (prev === null || Math.abs(r - prev) > 90 ? 'M' : 'L') + P(r, p.el); prev = r; }); return s; };
+  // Wolkenprognose: breites Band entlang der Sonnenbahn (grau bewölkt, violett Nebel/tiefe Wolken)
+  const cloudBand = k => {
+    if (!ccls) return '';
+    let s = '', prev = null;
+    suns.forEach((p, i) => {
+      if (p.el < -0.5 || ccls[i] !== k) { prev = null; return; }
+      const r = rel(p.az); s += (prev === null || Math.abs(r - prev) > 90 ? 'M' : 'L') + P(r, p.el); prev = r;
+    });
+    return s ? `<path d="${s}" fill="none" stroke="${CLOUD_DOT[k]}" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" opacity=".45"/>` : '';
+  };
   // Sonnenpunkte und Zeitmarken: gezoomt dichter (stündlich → viertelstündlich → alle 5 min)
   const tStep = k >= 8 ? 5 : k >= 3 ? 15 : 60, dStep = k >= 3 ? 1 : 3;
   let dots = '', ticks = '', axes = '';
@@ -296,7 +347,7 @@ function renderChart() {
     if (p.el < -0.5) return;
     const r = rel(p.az);
     if (r < a0 || r > a1 || p.el < e0 || p.el > e1) return;
-    if (lit[i] && i % dStep === 0) dots += `<circle cx="${x(r).toFixed(1)}" cy="${y(p.el).toFixed(1)}" r="2.6" fill="#e8820c"/>`;
+    if (lit[i] && i % dStep === 0) dots += `<circle cx="${x(r).toFixed(1)}" cy="${y(p.el).toFixed(1)}" r="2.6" fill="${CLOUD_DOT[ccls?.[i] ?? 0]}"/>`;
     if (i % tStep === 0) ticks += `<text x="${x(r).toFixed(1)}" y="${(y(p.el) - 6).toFixed(1)}" font-size="11" text-anchor="middle" fill="#3d4a42">${tStep === 60 ? fmtTime(p.u).slice(0, 2) + 'h' : fmtTime(p.u)}</text>`;
   });
   // Achsen: Himmelsrichtungen, gezoomt zusätzlich Grad
@@ -317,6 +368,7 @@ function renderChart() {
     + `<path d="${objPaths[1]}" fill="#5f9a4e" opacity=".9"/><path d="${objPaths[2]}" fill="#c8473a" opacity=".9"/>`
     + `<path d="${line(sLong)}" fill="none" stroke="#c9a227" stroke-width="1.4" stroke-dasharray="4 3"/>`
     + `<path d="${line(sShort)}" fill="none" stroke="#5a7fb0" stroke-width="1.4" stroke-dasharray="4 3"/>`
+    + cloudBand(1) + cloudBand(2)
     + `<path d="${line(suns)}" fill="none" stroke="#d9822b" stroke-width="1.6"/>${dots}${ticks}<g id="nowmark"></g></g>`;
   $('preset').hidden = !chartView;
   if (chartMarkU !== null) markProfile(chartMarkU);
@@ -628,6 +680,8 @@ $('bld').onchange = () => { store.set('buildings3d', $('bld').checked); applyBui
 $('trails').checked = store.get('trails') ?? true;
 mv.setTrails($('trails').checked);
 $('trails').onchange = () => { store.set('trails', $('trails').checked); mv.setTrails($('trails').checked); };
+$('cloudsOn').checked = store.get('clouds') ?? true;
+$('cloudsOn').onchange = () => { store.set('clouds', $('cloudsOn').checked); if (pointTerrain) renderPoint(); };
 $('ptoggle').setAttribute('aria-pressed', String(store.get('profile') ?? true));
 $('ptoggle').onclick = () => setProfile(!profileOn());
 $('pclose').onclick = () => setProfile(false);

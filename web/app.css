@@ -76,3 +76,8 @@ body.has-profile #sbtn { top:calc(var(--ph, 0px) + 16px); }
 #area.stale { box-shadow: 0 0 0 3px rgba(201,90,26,.35); }
 .eye-row { display:flex; align-items:center; gap:6px; margin-top:6px; color:var(--mut); }
 .eye-row input { width:5.5em; font-size:16px; padding:4px 6px; border:1px solid var(--line); border-radius:6px; }
+
+/* Wolkenprognose am Punkt */
+#clouds { margin-top:4px; color:#3d4a5a; }
+#clouds .src { color:var(--mut); }
+.plegend .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-left:6px; }

@@ -21,7 +21,7 @@
   <div class="phead"><span id="psum"></span><button id="preset" hidden aria-label="Ganzen Horizont zeigen" data-i18n-aria="resetZoom" data-i18n-title="resetZoom">⟲</button><button id="pclose" aria-label="Profil ausblenden" data-i18n-aria="closeProfile">×</button></div>
   <svg id="chart" viewBox="0 0 640 230" aria-label="Horizont und Sonnenbahn" data-i18n-aria="chartLabel"></svg>
   <div class="plegend small"><span class="sw sw-day"></span><span id="lg-day" data-i18n="chosenDay">gewählter Tag</span>
-    <span class="sw sw-sum"></span><span id="lg-sum" data-i18n="longestDay">längster Tag</span><span class="sw sw-win"></span><span id="lg-win" data-i18n="shortestDay">kürzester Tag</span><span id="lg-obj"></span></div>
+    <span class="sw sw-sum"></span><span id="lg-sum" data-i18n="longestDay">längster Tag</span><span class="sw sw-win"></span><span id="lg-win" data-i18n="shortestDay">kürzester Tag</span><span id="lg-obj"></span><span id="lg-cloud"></span></div>
 </div>
 
 <!-- Ortssuche -->
@@ -71,6 +71,7 @@
     </div>
     <label class="check" id="bld-row" hidden><input type="checkbox" id="bld"> <span data-i18n="buildings3d">3D-Gebäude</span> <span class="mut small" data-i18n="buildings3dNote">(swissBUILDINGS3D, nur in 3D)</span></label>
     <label class="check" id="trails-row"><input type="checkbox" id="trails"> <span data-i18n="trails">Wanderwege</span></label>
+    <label class="check" id="clouds-row"><input type="checkbox" id="cloudsOn" checked> <span data-i18n="cloudsToggle">Nebel und Wolken (Prognose)</span></label>
     <label class="check" id="surface-row"><input type="checkbox" id="surface"> <span data-i18n="surface">Wald und Gebäude</span> <span class="mut small" data-i18n="surfaceNote">(swissSURFACE3D, nur bei feinem Gelände)</span></label>
     <div id="world-note" class="mut small" hidden data-i18n="worldNote">Weltweit: Copernicus-Höhenmodell 30 m (Oberfläche, Wald grob enthalten) · Karte OpenTopoMap</div>
     <div id="legend" hidden></div>
@@ -81,6 +82,7 @@
     <div class="mut" id="where"></div>
     <div class="big" id="summary"></div>
     <div id="ivs"></div>
+    <div id="clouds" class="small" hidden></div>
     <div id="canopy" class="mut small"></div>
     <label class="eye-row small"><span data-i18n="eyeHeight">Höhe über Boden</span> <input id="eye" type="number" inputmode="decimal" min="0" max="500" step="0.5" value="1.7"> m</label>
   </div>

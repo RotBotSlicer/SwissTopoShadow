@@ -87,14 +87,16 @@ export class Graph {
     }
     return best;
   }
-  /** Weg zwischen zwei Stellen (aus nearest): {coords: [[E,N],…], len, ww} oder null. */
+  /** Weg zwischen zwei Stellen (aus nearest): {coords: [[E,N],…], len, ww} oder null.
+   *  opts.mult(edgeId) ≥ 1: zusätzlicher Kostenfaktor (die Schätzung von A* bleibt gültig). */
   route(s, g, act, opts = {}) {
     const E = this.edges;
     if (s.edge === g.edge) { // gleiches Wegstück: direkt dazwischen
       const c = slice(E[s.edge].pts, s, g);
       return { coords: c, len: pathLen(c), ww: E[s.edge].flags & F_WW ? pathLen(c) : 0 };
     }
-    const es = E[s.edge], eg = E[g.edge], fs = costFactor(es, act, opts), fg = costFactor(eg, act, opts);
+    const mul = opts.mult ?? (() => 1); // zusätzlicher Faktor je Wegstück (≥ 1), z. B. Aufschlag für Schatten
+    const es = E[s.edge], eg = E[g.edge], fs = costFactor(es, act, opts) * mul(s.edge), fg = costFactor(eg, act, opts) * mul(g.edge);
     const n = this.nx.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), prevEdge = new Int32Array(n).fill(-1);
     const minF = act === 'bike' ? 1.0 : 0.76, h = v => Math.hypot(this.nx[v] - g.E, this.ny[v] - g.N) * minF;
     const heap = new Heap();
@@ -110,7 +112,7 @@ export class Graph {
       if (v === eg.a && dist[v] + goalA < bestCost) { bestCost = dist[v] + goalA; bestEnd = v; }
       if (v === eg.b && dist[v] + goalB < bestCost) { bestCost = dist[v] + goalB; bestEnd = v; }
       for (const id of this.adj[v]) {
-        const e = E[id], cf = costFactor(e, act, opts);
+        const e = E[id], cf = costFactor(e, act, opts) * mul(id);
         if (!isFinite(cf)) continue;
         const w = e.a === v ? e.b : e.a, nd = dist[v] + e.len * cf;
         if (nd < dist[w]) { dist[w] = nd; prev[w] = v; prevEdge[w] = id; heap.push(w, nd + h(w)); }

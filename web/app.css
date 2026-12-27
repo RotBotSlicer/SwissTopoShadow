@@ -98,7 +98,7 @@ body.has-profile #sbtn { top:calc(var(--ph, 0px) + 16px); }
 .wp-marker.first { background:#2e7d32; border-color:#fff; color:#fff; }
 .wp-marker.last { background:#c62828; border-color:#fff; color:#fff; }
 body.drawing .maplibregl-canvas { cursor:crosshair; }
-#draw-float { position:fixed; z-index:1002; left:10px; right:10px; bottom:calc(12px + env(safe-area-inset-bottom));
+#draw-float, #suggest-float { position:fixed; z-index:1002; left:10px; right:10px; bottom:calc(12px + env(safe-area-inset-bottom));
   max-width:560px; margin:0 auto; background:rgba(255,255,255,.95); border:1px solid var(--line); border-radius:14px;
   box-shadow:0 3px 14px rgba(0,0,0,.22); padding:8px 10px; }
 #draw-hint { color:var(--mut); margin-bottom:2px; }
@@ -108,3 +108,12 @@ body.drawing .maplibregl-canvas { cursor:crosshair; }
 .dbtns button.ico { flex:none; width:46px; font-size:1.15rem; padding:6px 0; }
 body.drawing #sheet, body.drawing #profile { display:none; }
 #route-sum.stale, #route-chart.stale { opacity:.4; }
+#sg-hint { color:var(--mut); margin-bottom:4px; }
+.sg-set { display:flex; gap:6px; margin-bottom:6px; }
+.sg-set > * { flex:1; min-width:0; font:inherit; padding:7px 6px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+#sg-msg { font-weight:600; min-height:1.1em; margin-bottom:6px; }
+#sg-list { display:flex; gap:6px; margin-bottom:6px; }
+#sg-list:empty { display:none; }
+#sg-list button { flex:1; min-width:0; padding:6px 4px; font-size:.8rem; line-height:1.25; white-space:normal; }
+#sg-list button.sel { border:2px solid var(--ac); background:#fff4ea; }
+.wp-marker.start { background:#e8820c; border-color:#fff; color:#fff; width:26px; height:26px; line-height:22px; }

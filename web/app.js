@@ -9,7 +9,8 @@ import { searchPlaces } from './lib/search.js';
 import { cloudUrl, parseClouds, splitSun } from './lib/clouds.js';
 import { decodeFog, fogLayout, fogGrid, hourPair, sampleTop, mixTop } from './lib/fog.js';
 import { ACTIVITIES, parseGpx, resample, smoothEle, timeline, climb, routeStates, stateMinutes } from './lib/route.js';
-import { Graph, decodeTile, tilesAround } from './lib/wegnetz.js';
+import { Graph, decodeTile, tilesAround, costFactor } from './lib/wegnetz.js';
+import { sampleEdges, PointIndex, edgeSunFraction, loopWaypoints, overlapFraction, score as loopScore, pickDistinct, splitAlong } from './lib/suggest.js';
 import { sunPosition, sunPositionGrid, sunPositionGridGrad } from './lib/sun.js';
 import { LV95, localTM } from './lib/coords.js';
 import { mercatorGrid, gridSizeFor } from './lib/area.js';
@@ -97,6 +98,8 @@ function setRegion(r) {
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
   if (sketch && !isCH()) endDraw(false);
   $('route-draw').hidden = !isCH() || !!sketch;
+  $('route-suggest').hidden = !isCH();
+  if (sug && !isCH()) endSuggest();
   if (route?.src?.type === 'gpx') loadRoute(route.src.text, { fit: false });
   else if (route && !isCH()) clearRoute();
 }
@@ -178,6 +181,8 @@ $('eye').onchange = () => {
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
   if (sketch && !isCH()) endDraw(false);
   $('route-draw').hidden = !isCH() || !!sketch;
+  $('route-suggest').hidden = !isCH();
+  if (sug && !isCH()) endSuggest();
   if (route?.src?.type === 'gpx') loadRoute(route.src.text, { fit: false });
   else if (route && !isCH()) clearRoute();
 };
@@ -484,7 +489,7 @@ function markProfile(u) {
   g.innerHTML = s.el > -0.5 ? `<line x1="${x(rel(s.az))}" x2="${x(rel(s.az))}" y1="${y(Math.max(0, e0))}" y2="${y(s.el)}" stroke="#d4442e" stroke-width="1" stroke-dasharray="2 2"/><circle cx="${x(rel(s.az))}" cy="${y(s.el)}" r="5" fill="none" stroke="#d4442e" stroke-width="2"/>` : '';
 }
 
-mv.onClick((lat, lon) => { if (!drawClick(lat, lon)) showPoint(lat, lon); });
+mv.onClick((lat, lon) => { if (sug) { sugMoveStart(lat, lon); return; } if (!drawClick(lat, lon)) showPoint(lat, lon); });
 
 // ------------------------------------------------------------ Ausschnitt / Schatten
 // Ein Ausschnitt besteht aus 1–2 Ebenen: 'near' (fein, im 2D der ganze Ausschnitt) und in schräger 3D-Ansicht
@@ -1027,6 +1032,194 @@ function drawClick(lat, lon) {
   sketch.wps.push({ lat, lon }); drawUpdate();
   return true;
 }
+// ------------------------------------------------------------ Sonnige Runde vorschlagen (Schweiz)
+// Wege im Ausschnitt abtasten → Sonne je Abtastpunkt und 5-min-Schritt (Grafikkarte) → Kandidaten-Runden mit
+// Aufschlag für schattige Wege suchen → mit echtem Zeitplan bewerten → 3 verschiedene zeigen → im Zeichenmodus anpassen.
+var sug = null; // { S:{lat,lon}, cands, sel, busy }
+const sleep0 = () => new Promise(r => setTimeout(r, 0));
+function startSuggest() {
+  if (!isCH()) { routeStatus(t('drawOnlyCH')); return; }
+  if (sketch) endDraw(false);
+  routeJob++;
+  const c = mv.center();
+  sug = { S: { lat: c.lat, lon: c.lon }, cands: [], sel: 0, job: 0 };
+  document.body.classList.add('drawing');
+  $('suggest-float').hidden = false; $('sg-take').hidden = true; $('sg-go').hidden = false; $('sg-list').innerHTML = '';
+  $('sg-hint').textContent = t('sgHint'); $('sg-hint').hidden = false; $('sg-msg').textContent = '';
+  $('sg-start').value = $('start').value || '10:00'; $('sg-act').value = $('act').value;
+  $('sg-dur').value = String(store.get('sgDur') ?? 90);
+  mv.setRoute(null); mv.setWaypoints([]);
+  mv.setStartMarker(sug.S, (lat, lon) => sugMoveStart(lat, lon));
+}
+function sugMoveStart(lat, lon) {
+  if (!sug) return;
+  sug.S = { lat, lon }; sug.job++; sug.cands = [];
+  mv.setStartMarker(sug.S, (a, b) => sugMoveStart(a, b));
+  $('sg-list').innerHTML = ''; $('sg-take').hidden = true; $('sg-go').hidden = false; $('sg-msg').textContent = ''; mv.setRoute(null); $('sg-hint').hidden = false;
+}
+function endSuggest() {
+  if (!sug) return;
+  sug.job++; sug = null;
+  document.body.classList.remove('drawing');
+  $('suggest-float').hidden = true;
+  mv.setStartMarker(null);
+  expand();
+  if (route) mv.setRoute(routeFeatures(route.st ?? null)); else mv.setRoute(null);
+}
+/** Nebel an Punkten (lat/lon, Beobachterhöhe) zur Zeit u – wie routeFogAt. */
+function fogAtPoints(pts, zObs) {
+  if (!fogWanted()) return null;
+  fogRefresh();
+  if (!fog.idx) return null;
+  const g = fog.idx.grid;
+  return (i, u) => {
+    const hp = hourPair(fog.idx.hours, u);
+    if (!hp) return null;
+    const A = fog.fields[hp.i0], B = fog.fields[hp.i1];
+    if (!A || !B) { fogLoadHour(hp.i0); fogLoadHour(hp.i1); return null; }
+    const p = pts[i], fx = (p.lon - g.lon0) / g.d, fy = (g.lat0 - p.lat) / g.d;
+    const top = mixTop(sampleTop(A, g.nx, g.ny, fx, fy), sampleTop(B, g.nx, g.ny, fx, fy), hp.f);
+    return top > 0 && zObs[i] < top;
+  };
+}
+async function runSuggest() {
+  const S0 = sug; if (!S0) return;
+  const job = ++S0.job, alive = () => sug === S0 && S0.job === job;
+  const msg = m => { if (alive()) $('sg-msg').textContent = m; };
+  const act = $('sg-act').value, A = ACTIVITIES[act], v = act === $('act').value ? Math.min(A.vMax, Math.max(A.vMin, +$('speed').value || A.v)) : A.v;
+  const durMin = +$('sg-dur').value, [hh, mm] = ($('sg-start').value || '10:00').split(':').map(Number);
+  store.set('sgDur', durMin);
+  const date = $('date').value, t0 = dayStart(date), start = t0 + 60 * (hh * 60 + mm);
+  const L = (durMin / 60) * v * 1000; // Strecke bei flachem Gelände
+  // Suchgebiet: Quadrat um den Start (höchstens 10 × 10 km), geschnitten mit dem sichtbaren Ausschnitt
+  const Sp = LV95.fromLatLon(S0.S.lat, S0.S.lon), half = Math.min(5000, L / 2 + 800), vb = mv.viewBox();
+  const c1 = LV95.fromLatLon(vb.south, vb.west), c2 = LV95.fromLatLon(vb.north, vb.east);
+  const bbox = [Math.max(Sp.E - half, Math.min(c1.E, c2.E)), Math.max(Sp.N - half, Math.min(c1.N, c2.N)),
+    Math.min(Sp.E + half, Math.max(c1.E, c2.E)), Math.min(Sp.N + half, Math.max(c1.N, c2.N))];
+  const inBox = (E, N) => E >= bbox[0] && E <= bbox[2] && N >= bbox[1] && N <= bbox[3];
+  $('sg-go').disabled = true; $('sg-list').innerHTML = ''; $('sg-take').hidden = true;
+  try {
+    // 1) Wegnetz und Abtastpunkte
+    msg(t('sgNet'));
+    await netLoad(tilesAround([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], 300));
+    if (!alive()) return;
+    const G = net.graph, ids = [];
+    for (let id = 0; id < G.edges.length; id++) {
+      const e = G.edges[id], p = e.pts, k = (p.length / 4 | 0) * 2;
+      if (isFinite(costFactor(e, act)) && inBox(p[k], p[k + 1])) ids.push(id);
+    }
+    const samp = sampleEdges(G.edges, ids, ids.length > 40000 ? 80 : 50), n = samp.E.length;
+    if (!n) { msg(t('sgNone')); return; }
+    // 2) Gelände und Sonne je Abtastpunkt im Zeitfenster
+    msg(t('sgTerrain'));
+    const px = Math.max(minPx(), Math.max(bbox[2] - bbox[0], bbox[3] - bbox[1]) / 3000);
+    const terrain = await loadTerrainLod([bbox[0] - 200, bbox[1] - 200, bbox[2] + 200, bbox[3] + 200], await pyramid(), { rMax: R_MAX, lod: areaLod(px) });
+    if (!alive()) return;
+    const center = { E: (bbox[0] + bbox[2]) / 2, N: (bbox[1] + bbox[3]) / 2 }, r = routeRenderer();
+    r.setTerrain(terrain, center);
+    const w = Math.min(n, 1024), h = Math.ceil(n / w), coords = new Float64Array(2 * w * h);
+    for (let k = 0; k < w * h; k++) { const i = Math.min(k, n - 1); coords[2 * k] = samp.E[i]; coords[2 * k + 1] = samp.N[i]; }
+    r.setGrid({ w, h, coords });
+    const k0 = Math.max(0, Math.floor((start - t0) / 60 / STEP_MIN) - 1), k1 = Math.min(1440 / STEP_MIN - 1, Math.ceil((start - t0 + durMin * 60 * 1.8) / 60 / STEP_MIN) + 1);
+    const lit = [];
+    let last = performance.now();
+    for (let k = 0; k < 1440 / STEP_MIN; k++) {
+      if (k < k0 || k > k1) { lit.push(null); continue; }
+      const u = t0 + 60 * STEP_MIN * k, sp = sunPositionGridGrad(u, center.E, center.N, LV95);
+      const row = new Uint8Array(n);
+      if (sp.el >= -0.833) { const m = r.litMask(sp.az, sp.el, { rMax: R_MAX, grad: sp.grad, eye: ROUTE_EYE }); for (let i = 0; i < n; i++) row[i] = m[i] ? 2 : 1; }
+      lit.push(row);
+      if (performance.now() - last > 30) { msg(t('sgSun', { p: Math.round(100 * (k - k0) / (k1 - k0 + 1)) })); await sleep0(); last = performance.now(); if (!alive()) return; }
+    }
+    // 3) Kandidaten: Aufschlag für Schatten je Wegstück im Wunsch-Zeitfenster
+    const kEnd = Math.min(k1, k0 + Math.ceil(durMin / STEP_MIN) + 1);
+    const sunFrac = edgeSunFraction(G.edges.length, samp.edge, lit.map(x => x ?? new Uint8Array(n)), k0, kEnd);
+    const inArea = new Uint8Array(G.edges.length); for (const id of ids) inArea[id] = 1;
+    const mult = id => (inArea[id] ? 1 + 1.2 * (1 - sunFrac[id]) : 3);
+    const index = new PointIndex(samp.E, samp.N, 40);
+    const evalPath = c => {
+      const ll = c.map(([E, N]) => { const q = LV95.toLatLon(E, N); return { lat: q.lat, lon: q.lon, ele: null, time: null }; });
+      const pts = resample(ll, ROUTE_STEP), P = pts.map(p => LV95.fromLatLon(p.lat, p.lon));
+      const raw = P.map(q => { const z = terrain.ground.sample(q.E, q.N); return z > -1000 ? z : 0; });
+      const z = smoothEle(raw, ROUTE_STEP, 50), tl = timeline(pts, act, v, z), at = Array.from(tl, x => start + x);
+      const zObs = raw.map(x => x + ROUTE_EYE), fogF = fogAtPoints(pts, zObs);
+      const st = new Uint8Array(pts.length);
+      for (let i = 0; i < pts.length; i++) {
+        const k = Math.round((at[i] - t0) / 60 / STEP_MIN), j = index.nearest(P[i].E, P[i].N, 80);
+        if (fogF && fogF(i, at[i]) === true) { st[i] = 3; continue; }
+        st[i] = j < 0 || !lit[k] ? 1 : lit[k][j];
+      }
+      const mins = stateMinutes(st, at);
+      return { pts, z, at, st, sun: mins[2], dur: tl[tl.length - 1] / 60, len: pts[pts.length - 1].d, overlap: overlapFraction(c) };
+    };
+    const cands = [], dirs = 12;
+    const sNear = G.nearest(Sp.E, Sp.N, act);
+    if (!sNear || sNear.d > 400) { msg(t('drawNoWay')); return; }
+    for (let i = 0; i < dirs; i++) {
+      const theta = (2 * Math.PI * i) / dirs;
+      let Lair = L / 1.35;
+      for (let tries = 0; tries < 2; tries++) {
+        const [w1, w2] = loopWaypoints([Sp.E, Sp.N], Lair, theta);
+        if (!inBox(...w1) || !inBox(...w2)) { Lair *= 0.75; continue; }
+        const a = G.nearest(w1[0], w1[1], act), b = G.nearest(w2[0], w2[1], act);
+        if (!a || !b || a.d > 300 || b.d > 300) break;
+        const legs = [G.route(sNear, a, act, { mult }), G.route(a, b, act, { mult }), G.route(b, sNear, act, { mult })];
+        if (legs.some(l => !l)) break;
+        const c = legs[0].coords.concat(legs[1].coords.slice(1), legs[2].coords.slice(1));
+        const ev = evalPath(c);
+        const cand = { theta, coords: c, ...ev, ok: true, ww: legs.reduce((x, l) => x + l.ww, 0), wlen: legs.reduce((x, l) => x + l.len, 0) };
+        cand.score = loopScore(cand, durMin);
+        cands.push(cand);
+        if (Math.abs(ev.dur - durMin) / durMin < 0.2) break;
+        Lair *= durMin / ev.dur; // Grösse anpassen und nochmals
+      }
+      msg(t('sgSearch', { p: Math.round(100 * (i + 1) / dirs) }));
+      await sleep0(); if (!alive()) return;
+    }
+    S0.cands = pickDistinct(cands, 3, 60);
+    if (!S0.cands.length) { msg(t('sgNone')); return; }
+    S0.date = date; S0.act = act; S0.start = $('sg-start').value;
+    msg(t('sgPick'));
+    $('sg-list').innerHTML = S0.cands.map((c, i) => `<button data-i="${i}">${'ABC'[i]} · ${t('sgOpt', { dur: fmtDur(Math.round(c.dur)), sun: fmtDur(c.sun) })}</button>`).join('');
+    $('sg-list').querySelectorAll('button').forEach(b => { b.onclick = () => sugShow(+b.dataset.i); });
+    sugShow(0);
+    $('sg-go').hidden = true; $('sg-take').hidden = false; $('sg-hint').hidden = true;
+  } catch (e) { console.error(e); msg(t('routeErr', { m: e.message })); }
+  finally { $('sg-go').disabled = false; }
+}
+function sugShow(i) {
+  if (!sug?.cands[i]) return;
+  sug.sel = i;
+  $('sg-list').querySelectorAll('button').forEach((b, k) => b.classList.toggle('sel', k === i));
+  const c = sug.cands[i], feats = [];
+  for (let a = 0; a < c.pts.length - 1;) {
+    let b = a; while (b < c.pts.length - 1 && c.st[b] === c.st[a]) b++;
+    feats.push({ type: 'Feature', properties: { c: RC[c.st[a]] }, geometry: { type: 'LineString', coordinates: c.pts.slice(a, b + 1).map(p => [p.lon, p.lat]) } });
+    a = b;
+  }
+  mv.setRoute({ type: 'FeatureCollection', features: feats });
+}
+/** Vorschlag übernehmen: als Wegpunkte in den Zeichenmodus (dort anpassen, «Fertig» rechnet wie gewohnt). */
+function sugTake() {
+  const c = sug?.cands[sug.sel];
+  if (!c) return;
+  // Wegpunkte entlang des Vorschlags; die Teilstrecken werden übernommen (sonst würde die normale Wegsuche abkürzen)
+  const ix = splitAlong(c.coords, Math.max(700, c.len / 6)), act = sug.act;
+  const wps = ix.map(i => { const q = LV95.toLatLon(c.coords[i][0], c.coords[i][1]); return { lat: q.lat, lon: q.lon }; });
+  const legs = [];
+  for (let k = 0; k + 1 < ix.length; k++) {
+    const part = c.coords.slice(ix[k], ix[k + 1] + 1), len = part.reduce((x, p, i) => i ? x + Math.hypot(p[0] - part[i - 1][0], p[1] - part[i - 1][1]) : 0, 0);
+    const a = wps[k], b = wps[k + 1];
+    legs.push({ key: `${a.lat},${a.lon},${b.lat},${b.lon},${act}`, coords: part, len, ww: c.wlen ? c.ww * len / c.wlen : 0, ok: true });
+  }
+  $('start').value = sug.start; $('start').onchange();
+  if ($('act').value !== act) { setActivity(act); store.set('routeAct', act); }
+  endSuggest();
+  startDraw();
+  sketch.wps = wps; sketch.legs = legs;
+  drawUpdate();
+}
+
 /** Route als GPX-Datei herunterladen (Höhen aus dem Höhenmodell). */
 function exportGpx() {
   if (!route) return;
@@ -1061,7 +1254,8 @@ async function routeTerrain(job) {
   r.setTerrain(terrain, R.center);
   const n = R.pts.length, w = Math.min(n, 1024), h = Math.ceil(n / w), coords = new Float64Array(2 * w * h);
   for (let k = 0; k < w * h; k++) { const i = Math.min(k, n - 1); coords[2 * k] = R.E[i]; coords[2 * k + 1] = R.N[i]; }
-  r.setGrid({ w, h, coords });
+  R.grid = { w, h, coords };
+  r.setGrid(R.grid);
 }
 /** Sonnentabelle für das gewählte Datum: alle 5 min, je Punkt 0 Sonne unter Horizont, 1 Schatten, 2 Sonne. */
 async function routeTable(job) {
@@ -1070,6 +1264,7 @@ async function routeTable(job) {
   routeStatus(t('routeSun'));
   for (const id of ['route-sum', 'route-chart']) $(id).classList.add('stale'); // altes Ergebnis bis zum neuen abgedunkelt
   const r = routeRenderer(), n = R.pts.length, mid = R.pts[Math.floor(n / 2)];
+  r.setTerrain(R.terrain, R.center); r.setGrid(R.grid); // der Renderer wird auch von «Sonnige Runde» benutzt
   setTZ(mid.lat, mid.lon);
   const date = $('date').value, t0 = dayStart(date), times = [], lit = [];
   // in Portionen rechnen und dazwischen dem Browser Zeit lassen: sonst hängt die Bedienung (v. a. auf dem iPhone)
@@ -1179,6 +1374,11 @@ function startFromRange() {
 $('gpx').onchange = async () => { const f = $('gpx').files?.[0]; if (f) loadRoute(await f.text()); };
 $('route-clear').onclick = clearRoute;
 $('route-draw').onclick = startDraw;
+$('route-suggest').onclick = startSuggest;
+$('sg-go').onclick = runSuggest;
+$('sg-take').onclick = sugTake;
+$('sg-cancel').onclick = endSuggest;
+for (const id of ['sg-dur', 'sg-start', 'sg-act']) $(id).onchange = () => { if (sug?.cands.length) sugMoveStart(sug.S.lat, sug.S.lon); };
 $('route-gpx').onclick = exportGpx;
 $('draw-undo').onclick = () => { sketch?.wps.pop(); drawUpdate(); };
 $('draw-loop').onclick = () => { if (sketch?.wps.length >= 2) { sketch.wps.push({ ...sketch.wps[0] }); drawUpdate(); } };

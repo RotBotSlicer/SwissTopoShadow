@@ -19,6 +19,9 @@ Schattenwurf durch das Gelände über den Tagesverlauf, berechnet aus den Höhen
   (Wandern) bzw. Leistungsmodell (Velo, Langlauf), Höhen aus dem Höhenmodell. Für den ganzen Tag wird alle 5 min auf der
   Grafikkarte geprüft, welche Routenpunkte Sonne haben; daraus mit dem Zeitplan Sonne/Schatten/Nebel je Punkt, als farbige
   Linie und Höhenprofil. Startzeit-Schieber ohne Neurechnen (`js/src/route.js`).
+- **Wegnetz für die Wegsuche (Schweiz, in Arbeit):** `tools/wegnetz_build.py` holt aus swissTLM3D nur die Strassen und
+  Wege und schreibt Binärkacheln (5 × 5 km, ~58 MB gesamt, `python/schatten/wegnetz.py`). Workflow „Wegnetz bauen“
+  legt sie als Release `wegnetz` ab; „Webseite veröffentlichen“ kopiert sie nach `/wegnetz/`.
 - **Nebelmeer in der Karte (Schweiz):** Die GitHub Action `pages.yml` lädt alle 3 h den neusten Lauf ICON-CH1-EPS
   (MeteoSchweiz Open Data, tiefe Bewölkung CLCL), schätzt daraus die Nebelobergrenze (`python/schatten/fog.py`) und legt
   je Stunde ein PNG unter `fog/` ab. Die App färbt im gerechneten Ausschnitt alles Gelände unter der Obergrenze violett-weiss.

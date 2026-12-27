@@ -1,0 +1,24 @@
+name: Wegnetz bauen (swissTLM3D)
+# Einmal im Jahr nach der neuen swissTLM3D-Ausgabe (März) oder von Hand. Ergebnis: Release «wegnetz» mit wegnetz.tgz,
+# das der Workflow «Webseite veröffentlichen» bei jedem Lauf unter /wegnetz/ auf die Seite legt.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 15 4 *"
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy pyshp
+      - run: python tools/wegnetz_build.py out
+      - name: Release «wegnetz» ersetzen
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          tar czf wegnetz.tgz -C out .
+          gh release view wegnetz >/dev/null 2>&1 || gh release create wegnetz --title "Wegnetz (swissTLM3D)" --notes "Wegnetz-Kacheln für die Wegsuche, erzeugt von .github/workflows/wegnetz.yml. Quelle: swissTLM3D Strassen und Wege, © swisstopo."
+          gh release upload wegnetz wegnetz.tgz --clobber

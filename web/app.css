@@ -107,3 +107,4 @@ body.drawing .maplibregl-canvas { cursor:crosshair; }
 .dbtns button { flex:1; min-width:0; padding:9px 4px; overflow:hidden; text-overflow:ellipsis; }
 .dbtns button.ico { flex:none; width:46px; font-size:1.15rem; padding:6px 0; }
 body.drawing #sheet, body.drawing #profile { display:none; }
+#route-sum.stale, #route-chart.stale { opacity:.4; }

@@ -1064,13 +1064,16 @@ async function routeTerrain(job) {
   r.setGrid({ w, h, coords });
 }
 /** Sonnentabelle für das gewählte Datum: alle 5 min, je Punkt 0 Sonne unter Horizont, 1 Schatten, 2 Sonne. */
-function routeTable(job) {
+async function routeTable(job) {
   const R = route;
   if (!R?.terrain) return;
   routeStatus(t('routeSun'));
+  for (const id of ['route-sum', 'route-chart']) $(id).classList.add('stale'); // altes Ergebnis bis zum neuen abgedunkelt
   const r = routeRenderer(), n = R.pts.length, mid = R.pts[Math.floor(n / 2)];
   setTZ(mid.lat, mid.lon);
-  const t0 = dayStart($('date').value), times = [], lit = [];
+  const date = $('date').value, t0 = dayStart(date), times = [], lit = [];
+  // in Portionen rechnen und dazwischen dem Browser Zeit lassen: sonst hängt die Bedienung (v. a. auf dem iPhone)
+  let last = performance.now();
   for (let m = 0; m < 1440; m += STEP_MIN) {
     const u = t0 + 60 * m, s = sunPositionGridGrad(u, R.center.E, R.center.N, R.proj);
     times.push(u);
@@ -1079,17 +1082,24 @@ function routeTable(job) {
     const row = new Uint8Array(n);
     for (let i = 0; i < n; i++) row[i] = s.el < -0.833 ? 0 : mask[i] ? 2 : 1;
     lit.push(row);
+    if (performance.now() - last > 30) {
+      routeStatus(`${t('routeSun')} ${Math.round(100 * m / 1440)} %`);
+      await new Promise(res => setTimeout(res, 0));
+      last = performance.now();
+      if (job !== routeJob || route !== R) return; // inzwischen andere Route oder abgebrochen
+    }
   }
-  if (job !== routeJob) return;
-  R.table = { date: $('date').value, times, lit };
+  if (job !== routeJob || route !== R) return;
+  R.table = { date, times, lit };
   routeStatus('');
+  for (const id of ['route-sum', 'route-chart']) $(id).classList.remove('stale');
   routeUpdate();
 }
 /** Zeitplan und Zustände neu (schnell): bei Startzeit, Aktivität, Tempo, Nebel. */
 function routeUpdate() {
   const R = route;
   if (!R?.table || !R.z) return;
-  if (R.table.date !== $('date').value) { routeTable(routeJob); return; }
+  if (R.table.date !== $('date').value) { if (!R.tableBusy) { R.tableBusy = true; routeTable(routeJob).finally(() => { R.tableBusy = false; }); } return; }
   const act = $('act').value, A = ACTIVITIES[act];
   const v = Math.min(A.vMax, Math.max(A.vMin, +$('speed').value || A.v));
   const tl = timeline(R.pts, act, v, R.z);

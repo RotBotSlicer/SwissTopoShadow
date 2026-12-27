@@ -32,7 +32,7 @@ with sync_playwright() as p:
     assert "(11:00" in s3
     pg.wait_for_timeout(6000); pg.screenshot(path="/tmp/route_dec.png", full_page=True)
     pg.fill("#date", "2026-06-21"); pg.dispatch_event("#date", "change")
-    pg.wait_for_function("document.getElementById('route-sum').textContent.includes('Sonne')", timeout=600000)
+    pg.wait_for_timeout(500); pg.wait_for_function("!document.getElementById('route-sum').classList.contains('stale') && document.getElementById('route-sum').textContent.includes('Sonne')", timeout=600000)
     s4 = pg.inner_text("#route-sum"); print("Juni 11:00:", s4.replace("\n", " | "))
     pg.screenshot(path="/tmp/route_jun.png", full_page=True)
     # bleibt nach Neuladen erhalten

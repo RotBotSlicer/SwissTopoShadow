@@ -235,17 +235,6 @@ export class MapView {
     m.setSky({ 'sky-color': '#a9c8ec', 'horizon-color': '#e8eef4', 'fog-color': '#e8eef4', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.85 });
   }
 
-  /** Startpunkt für «Sonnige Runde»: verschiebbarer Marker «S»; null = entfernen. */
-  setStartMarker(p, onDrag) {
-    this.startM?.remove(); this.startM = null;
-    if (!p) return;
-    const el = document.createElement('div'); el.className = 'wp-marker start'; el.textContent = 'S';
-    this.startM = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([p.lon, p.lat]).addTo(this.map);
-    this.startM.on('dragend', () => { const ll = this.startM.getLngLat(); onDrag?.(ll.lat, ll.lng); });
-  }
-  /** Sichtbarer Ausschnitt: {west, east, south, north} */
-  viewBox() { const b = this.map.getBounds(); return { west: b.getWest(), east: b.getEast(), south: b.getSouth(), north: b.getNorth() }; }
-
   /** Wegpunkte zum Zeichnen einer Route: verschiebbare, nummerierte Marker. onDrag(i, lat, lon), onTap(i). */
   setWaypoints(list, onDrag, onTap) {
     for (const m of this.wps ?? []) m.remove();

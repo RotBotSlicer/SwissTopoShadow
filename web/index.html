@@ -35,27 +35,6 @@
 
 <div id="toast" hidden role="status"></div>
 
-<!-- Sonnige Runde vorschlagen: schwebende Leiste wie beim Zeichnen -->
-<div id="suggest-float" hidden>
-  <div id="sg-hint" class="small"></div>
-  <div class="sg-set">
-    <select id="sg-dur" aria-label="Dauer" data-i18n-aria="sgDur">
-      <option value="30">30 min</option><option value="60">1 h</option><option value="90">1½ h</option><option value="120">2 h</option><option value="180">3 h</option>
-    </select>
-    <input id="sg-start" type="time" step="300" aria-label="Startzeit" data-i18n-aria="start">
-    <select id="sg-act" aria-label="Aktivität" data-i18n-aria="activity">
-      <option value="hike" data-i18n="actHike">Wandern</option><option value="bike" data-i18n="actBike">Velo</option><option value="xc" data-i18n="actXc">Langlauf</option>
-    </select>
-  </div>
-  <div id="sg-msg" class="small"></div>
-  <div id="sg-list"></div>
-  <div class="dbtns">
-    <button id="sg-cancel" class="ico" aria-label="Abbrechen" data-i18n-aria="drawCancel" data-i18n-title="drawCancel">✕</button>
-    <button id="sg-go" class="pri" data-i18n="sgGo">Vorschlagen</button>
-    <button id="sg-take" class="pri" hidden data-i18n="sgTake">Übernehmen</button>
-  </div>
-</div>
-
 <!-- Route zeichnen: schwebende Leiste, Menü ist dabei ausgeblendet -->
 <div id="draw-float" hidden>
   <div id="draw-hint" class="small"></div>
@@ -102,6 +81,14 @@
         <option value="hours" data-i18n="modeHours">Sonnenstunden</option>
       </select>
     </div>
+    <div class="bar small" id="hw-row" hidden>
+      <span data-i18n="hwLabel">Zeitfenster</span>
+      <select id="hw-dur" aria-label="Zeitfenster" data-i18n-aria="hwLabel">
+        <option value="0" data-i18n="hwDay">ganzer Tag</option><option value="30">30 min</option><option value="60">1 h</option>
+        <option value="90">1½ h</option><option value="120">2 h</option><option value="180">3 h</option><option value="240">4 h</option>
+      </select>
+      <label id="hw-from"><span data-i18n="hwFrom">ab</span> <input id="hw-start" type="time" step="300"></label>
+    </div>
     <label class="check" id="bld-row" hidden><input type="checkbox" id="bld"> <span data-i18n="buildings3d">3D-Gebäude</span> <span class="mut small" data-i18n="buildings3dNote">(swissBUILDINGS3D, nur in 3D)</span></label>
     <label class="check" id="trails-row"><input type="checkbox" id="trails"> <span data-i18n="trails">Wanderwege</span></label>
     <label class="check" id="clouds-row"><input type="checkbox" id="cloudsOn" checked> <span id="clouds-lbl">Nebel und Wolken (Prognose)</span></label>
@@ -115,7 +102,6 @@
     <div class="bar">
       <label class="filebtn" id="route-load"><span data-i18n="routeLoad">Route laden (GPX)</span><input type="file" id="gpx" accept=".gpx,application/gpx+xml,application/octet-stream" hidden></label>
       <button id="route-draw" data-i18n="routeDraw">Route zeichnen</button>
-      <button id="route-suggest" data-i18n="routeSuggest">Sonnige Runde</button>
       <button id="route-gpx" hidden data-i18n="routeExport">GPX speichern</button>
       <button id="route-clear" hidden aria-label="Route entfernen" data-i18n-aria="routeClear" data-i18n-title="routeClear">×</button>
     </div>

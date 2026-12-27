@@ -97,6 +97,13 @@ body.has-profile #sbtn { top:calc(var(--ph, 0px) + 16px); }
   font:600 11px/18px system-ui, sans-serif; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.35); cursor:grab; }
 .wp-marker.first { background:#2e7d32; border-color:#fff; color:#fff; }
 .wp-marker.last { background:#c62828; border-color:#fff; color:#fff; }
-#draw-bar { margin:6px 0; padding:6px 8px; background:#fff7e8; border-radius:10px; }
-#draw-done.primary { background:#c0662d; color:#fff; border-color:#c0662d; }
 body.drawing .maplibregl-canvas { cursor:crosshair; }
+#draw-float { position:fixed; z-index:1002; left:10px; right:10px; bottom:calc(12px + env(safe-area-inset-bottom));
+  max-width:560px; margin:0 auto; background:rgba(255,255,255,.95); border:1px solid var(--line); border-radius:14px;
+  box-shadow:0 3px 14px rgba(0,0,0,.22); padding:8px 10px; }
+#draw-hint { color:var(--mut); margin-bottom:2px; }
+#draw-msg { font-weight:600; min-height:1.1em; margin-bottom:6px; }
+.dbtns { display:flex; gap:6px; }
+.dbtns button { flex:1; min-width:0; padding:9px 4px; overflow:hidden; text-overflow:ellipsis; }
+.dbtns button.ico { flex:none; width:46px; font-size:1.15rem; padding:6px 0; }
+body.drawing #sheet, body.drawing #profile { display:none; }

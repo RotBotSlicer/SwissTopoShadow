@@ -979,13 +979,14 @@ function startDraw() {
   const wps = route?.src?.type === 'draw' ? route.src.wps.slice() : [];
   sketch = { wps, legs: [] };
   document.body.classList.add('drawing');
-  $('draw-bar').hidden = false; $('route-draw').hidden = true; $('route-opts').hidden = true;
+  $('draw-float').hidden = false; $('route-draw').hidden = true; $('route-opts').hidden = true; $('draw-msg').textContent = '';
   drawUpdate();
 }
 function endDraw(apply = true) {
   const d = sketch; sketch = null;
   document.body.classList.remove('drawing');
-  $('draw-bar').hidden = true; $('route-draw').hidden = false;
+  $('draw-float').hidden = true; $('route-draw').hidden = false;
+  expand(); // Menü wieder zeigen (Ergebnis der Route)
   mv.setWaypoints([]);
   if (!apply || !d || d.wps.length < 2 || d.legs.length < d.wps.length - 1) { if (route) { $('route-opts').hidden = false; mv.setRoute(routeFeatures(route.st ?? null)); } else mv.setRoute(null); return; }
   const pts = [];
@@ -1006,7 +1007,7 @@ async function drawUpdate() {
     const a = d.wps[i], b = d.wps[i + 1], key = `${a.lat},${a.lon},${b.lat},${b.lon},${act}`;
     let leg = d.legs.find(l => l.key === key);
     if (!leg) {
-      routeStatus(t('drawRouting'));
+      $('draw-msg').textContent = t('drawRouting');
       try { leg = { key, ...(await routeLeg(a, b, act)) }; }
       catch (e) { console.warn('Wegnetz:', e); leg = { key, coords: [], ww: 0, ok: false }; }
       if (seq !== drawSeq || sketch !== d) return; // inzwischen geändert
@@ -1019,7 +1020,7 @@ async function drawUpdate() {
     geometry: { type: 'LineString', coordinates: l.coords.map(([E, N]) => { const ll = LV95.toLatLon(E, N); return [ll.lon, ll.lat]; }) } }));
   mv.setRoute({ type: 'FeatureCollection', features: feats });
   const len = legs.reduce((s, l) => s + (l.len ?? 0), 0), ww = legs.reduce((s, l) => s + l.ww, 0);
-  routeStatus(msg || (legs.length ? t('drawSum', { km: (len / 1000).toFixed(1), ww: (ww / 1000).toFixed(1) }) : ''));
+  $('draw-msg').textContent = msg || (legs.length ? t('drawSum', { km: (len / 1000).toFixed(1), ww: (ww / 1000).toFixed(1) }) : '');
 }
 function drawClick(lat, lon) {
   if (!sketch) return false;
@@ -1172,6 +1173,7 @@ $('route-gpx').onclick = exportGpx;
 $('draw-undo').onclick = () => { sketch?.wps.pop(); drawUpdate(); };
 $('draw-loop').onclick = () => { if (sketch?.wps.length >= 2) { sketch.wps.push({ ...sketch.wps[0] }); drawUpdate(); } };
 $('draw-done').onclick = () => endDraw(true);
+$('draw-cancel').onclick = () => endDraw(false);
 $('act').onchange = () => {
   setActivity($('act').value); store.set('routeAct', $('act').value); store.set('routeSpeed', +$('speed').value);
   if (route?.src?.type === 'draw') { // Wegsuche hängt von der Aktivität ab: neu suchen

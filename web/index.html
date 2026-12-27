@@ -35,6 +35,18 @@
 
 <div id="toast" hidden role="status"></div>
 
+<!-- Route zeichnen: schwebende Leiste, Menü ist dabei ausgeblendet -->
+<div id="draw-float" hidden>
+  <div id="draw-hint" class="small"></div>
+  <div id="draw-msg" class="small"></div>
+  <div class="dbtns">
+    <button id="draw-cancel" class="ico" aria-label="Abbrechen" data-i18n-aria="drawCancel" data-i18n-title="drawCancel">✕</button>
+    <button id="draw-undo" class="ico" aria-label="Rückgängig" data-i18n-aria="drawUndo" data-i18n-title="drawUndo">↶</button>
+    <button id="draw-loop" data-i18n="drawLoop">Rundweg</button>
+    <button id="draw-done" class="pri" data-i18n="drawDone">Fertig</button>
+  </div>
+</div>
+
 <div id="sheet">
   <div class="grip" id="grip"></div>
   <div id="timebox" hidden>
@@ -84,14 +96,6 @@
       <button id="route-draw" data-i18n="routeDraw">Route zeichnen</button>
       <button id="route-gpx" hidden data-i18n="routeExport">GPX speichern</button>
       <button id="route-clear" hidden aria-label="Route entfernen" data-i18n-aria="routeClear" data-i18n-title="routeClear">×</button>
-    </div>
-    <div id="draw-bar" hidden>
-      <div class="small" id="draw-hint"></div>
-      <div class="bar route-set">
-        <button id="draw-undo" data-i18n="drawUndo">Rückgängig</button>
-        <button id="draw-loop" data-i18n="drawLoop">Rundweg</button>
-        <button id="draw-done" class="primary" data-i18n="drawDone">Fertig</button>
-      </div>
     </div>
     <div id="route-opts" hidden>
       <div class="mut small" id="route-name"></div>

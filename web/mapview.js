@@ -235,6 +235,20 @@ export class MapView {
     m.setSky({ 'sky-color': '#a9c8ec', 'horizon-color': '#e8eef4', 'fog-color': '#e8eef4', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.85 });
   }
 
+  /** Wegpunkte zum Zeichnen einer Route: verschiebbare, nummerierte Marker. onDrag(i, lat, lon), onTap(i). */
+  setWaypoints(list, onDrag, onTap) {
+    for (const m of this.wps ?? []) m.remove();
+    this.wps = list.map((w, i) => {
+      const el = document.createElement('div');
+      el.className = 'wp-marker' + (i === 0 ? ' first' : i === list.length - 1 ? ' last' : '');
+      el.textContent = i === 0 ? 'A' : i === list.length - 1 ? 'B' : String(i);
+      el.addEventListener('click', ev => { ev.stopPropagation(); onTap?.(i); });
+      const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([w.lon, w.lat]).addTo(this.map);
+      m.on('dragend', () => { const ll = m.getLngLat(); onDrag?.(i, ll.lat, ll.lng); });
+      return m;
+    });
+  }
+
   setMarker(lat, lon) {
     if (!this.marker) {
       const el = document.createElement('div');

@@ -9,6 +9,7 @@ import { searchPlaces } from './lib/search.js';
 import { cloudUrl, parseClouds, splitSun } from './lib/clouds.js';
 import { decodeFog, fogLayout, fogGrid, hourPair, sampleTop, mixTop } from './lib/fog.js';
 import { ACTIVITIES, parseGpx, resample, smoothEle, timeline, climb, routeStates, stateMinutes } from './lib/route.js';
+import { Graph, decodeTile, tilesAround } from './lib/wegnetz.js';
 import { sunPosition, sunPositionGrid, sunPositionGridGrad } from './lib/sun.js';
 import { LV95, localTM } from './lib/coords.js';
 import { mercatorGrid, gridSizeFor } from './lib/area.js';
@@ -94,7 +95,10 @@ function setRegion(r) {
   area = null; buildings?.setShadowMaps([]); chartMarkU = null; $('timebox').hidden = true; $('legend').hidden = true; $('area-status').textContent = '';
   applyRegion();
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
-  if (route) loadRoute(route.text, { fit: false });
+  if (sketch && !isCH()) endDraw(false);
+  $('route-draw').hidden = !isCH() || !!sketch;
+  if (route?.src?.type === 'gpx') loadRoute(route.src.text, { fit: false });
+  else if (route && !isCH()) clearRoute();
 }
 
 // ------------------------------------------------------------ Datum / Zeiten
@@ -172,7 +176,10 @@ $('eye').value = store.get('eye') ?? 1.7;
 $('eye').onchange = () => {
   $('eye').value = eyeHeight(); store.set('eye', eyeHeight());
   if (pointTerrain) showPoint(pointTerrain.lat, pointTerrain.lon);
-  if (route) loadRoute(route.text, { fit: false });
+  if (sketch && !isCH()) endDraw(false);
+  $('route-draw').hidden = !isCH() || !!sketch;
+  if (route?.src?.type === 'gpx') loadRoute(route.src.text, { fit: false });
+  else if (route && !isCH()) clearRoute();
 };
 
 function renderPoint() {
@@ -477,7 +484,7 @@ function markProfile(u) {
   g.innerHTML = s.el > -0.5 ? `<line x1="${x(rel(s.az))}" x2="${x(rel(s.az))}" y1="${y(Math.max(0, e0))}" y2="${y(s.el)}" stroke="#d4442e" stroke-width="1" stroke-dasharray="2 2"/><circle cx="${x(rel(s.az))}" cy="${y(s.el)}" r="5" fill="none" stroke="#d4442e" stroke-width="2"/>` : '';
 }
 
-mv.onClick((lat, lon) => showPoint(lat, lon));
+mv.onClick((lat, lon) => { if (!drawClick(lat, lon)) showPoint(lat, lon); });
 
 // ------------------------------------------------------------ Ausschnitt / Schatten
 // Ein Ausschnitt besteht aus 1–2 Ebenen: 'near' (fein, im 2D der ganze Ausschnitt) und in schräger 3D-Ansicht
@@ -770,7 +777,7 @@ function play() {
 
 $('area').onclick = computeArea;
 $('time').oninput = () => { if ($('mode').value !== 'shadow') $('mode').value = 'shadow'; draw(); };
-$('mode').onchange = draw;
+$('mode').onchange = sketch;
 $('surface').checked = store.get('surface') ?? true;
 // 3D-Gebäude (Prototyp): nur Schweiz und nur in 3D; Bibliothek wird erst beim Einschalten geladen
 var buildings = null; // var: applyRegion ruft applyBuildings schon vor dieser Zeile auf
@@ -905,17 +912,26 @@ function setActivity(a, keepSpeed = false) {
   sp.min = A.vMin; sp.max = A.vMax;
   if (!keepSpeed) sp.value = A.v;
 }
-async function loadRoute(text, { fit = true } = {}) {
-  const job = ++routeJob;
+async function loadRoute(text, opts = {}) {
   try {
     const g = parseGpx(text);
-    const pts = resample(g.points, ROUTE_STEP);
+    await loadRoutePoints(g.name, g.points, { type: 'gpx', text }, opts);
+  } catch (e) { console.error(e); routeStatus(t('routeErr', { m: e.message })); }
+}
+/** Route aus Punkten [{lat, lon, ele?, time?}] rechnen; src merkt sich die Herkunft (GPX-Text oder Wegpunkte). */
+async function loadRoutePoints(name, points, src, { fit = true } = {}) {
+  const job = ++routeJob;
+  try {
+    const pts = resample(points, ROUTE_STEP);
     const mid = pts[Math.floor(pts.length / 2)];
     if (isCH() && !pts.every(p => inCH(p.lat, p.lon))) { routeStatus(t('routeOutside')); return; }
-    route = { name: g.name, text, pts, proj: projFor(mid.lat, mid.lon), table: null, z: null };
-    try { localStorage.setItem('routeGpx', text); } catch { }
-    $('route-opts').hidden = false; $('route-clear').hidden = false;
-    $('route-name').textContent = g.name ? `${g.name} · ${(pts[pts.length - 1].d / 1000).toFixed(1)} km` : `${(pts[pts.length - 1].d / 1000).toFixed(1)} km`;
+    route = { name, src, pts, proj: projFor(mid.lat, mid.lon), table: null, z: null };
+    try {
+      localStorage.removeItem('routeGpx'); localStorage.removeItem('routeDraw');
+      if (src.type === 'gpx') localStorage.setItem('routeGpx', src.text); else localStorage.setItem('routeDraw', JSON.stringify(src.wps));
+    } catch { }
+    $('route-opts').hidden = false; $('route-clear').hidden = false; $('route-gpx').hidden = false;
+    $('route-name').textContent = (name ? name + ' · ' : '') + `${(pts[pts.length - 1].d / 1000).toFixed(1)} km`;
     mv.setRoute(routeFeatures(null), fit);
     await routeTerrain(job);
     if (job === routeJob) routeTable(job);
@@ -923,9 +939,104 @@ async function loadRoute(text, { fit = true } = {}) {
 }
 function clearRoute() {
   routeJob++; route = null;
-  try { localStorage.removeItem('routeGpx'); } catch { }
-  $('route-opts').hidden = true; $('route-clear').hidden = true; $('gpx').value = '';
-  mv.setRoute(null); routeStatus('');
+  try { localStorage.removeItem('routeGpx'); localStorage.removeItem('routeDraw'); } catch { }
+  $('route-opts').hidden = true; $('route-clear').hidden = true; $('route-gpx').hidden = true; $('gpx').value = '';
+  if (sketch) endDraw(false);
+  mv.setRoute(null); mv.setWaypoints([]); routeStatus('');
+}
+
+// ------------------------------------------------------------ Route zeichnen: Wegpunkte, Weg folgt dem Wegnetz (swissTLM3D)
+// Kacheln unter /wegnetz/ (Workflow «Wegnetz bauen»); Wegsuche im Browser (lib/wegnetz.js).
+const net = { idx: null, graph: new Graph(), loading: new Map() };
+var sketch = null; // { wps: [{lat, lon}], legs: [{key, coords:[[E,N]], ww, ok}] } während des Zeichnens
+async function netIndex() {
+  if (!net.idx) net.idx = fetch('wegnetz/index.json').then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => ({ ...j, have: new Set(j.tiles) })).catch(e => { net.idx = null; throw e; });
+  return net.idx;
+}
+async function netLoad(keys) {
+  const idx = await netIndex();
+  await Promise.all(keys.filter(k => idx.have.has(`${k}.bin`) && !net.graph.tiles.has(k)).map(k => {
+    if (!net.loading.has(k)) net.loading.set(k, fetch(`wegnetz/${k}.bin`).then(r => r.arrayBuffer()).then(b => net.graph.addTile(k, decodeTile(b))).finally(() => net.loading.delete(k)));
+    return net.loading.get(k);
+  }));
+}
+/** Weg zwischen zwei Wegpunkten (LV95); bei Misserfolg gerade Linie mit ok=false. */
+async function routeLeg(a, b, act) {
+  const A = LV95.fromLatLon(a.lat, a.lon), B = LV95.fromLatLon(b.lat, b.lon), d = Math.hypot(A.E - B.E, A.N - B.N);
+  for (const margin of [Math.max(1000, 0.3 * d), Math.max(3000, d)]) {
+    await netLoad(tilesAround([[A.E, A.N], [B.E, B.N]], margin));
+    const s = net.graph.nearest(A.E, A.N, act), g = net.graph.nearest(B.E, B.N, act);
+    if (!s || !g || s.d > 400 || g.d > 400) return { coords: [[A.E, A.N], [B.E, B.N]], ww: 0, ok: false, far: true };
+    const r = net.graph.route(s, g, act);
+    if (r) return { ...r, ok: true };
+  }
+  return { coords: [[A.E, A.N], [B.E, B.N]], ww: 0, ok: false };
+}
+function startDraw() {
+  if (!isCH()) { routeStatus(t('drawOnlyCH')); return; }
+  routeJob++;
+  const wps = route?.src?.type === 'draw' ? route.src.wps.slice() : [];
+  sketch = { wps, legs: [] };
+  document.body.classList.add('drawing');
+  $('draw-bar').hidden = false; $('route-draw').hidden = true; $('route-opts').hidden = true;
+  drawUpdate();
+}
+function endDraw(apply = true) {
+  const d = sketch; sketch = null;
+  document.body.classList.remove('drawing');
+  $('draw-bar').hidden = true; $('route-draw').hidden = false;
+  mv.setWaypoints([]);
+  if (!apply || !d || d.wps.length < 2 || d.legs.length < d.wps.length - 1) { if (route) { $('route-opts').hidden = false; mv.setRoute(routeFeatures(route.st ?? null)); } else mv.setRoute(null); return; }
+  const pts = [];
+  d.legs.forEach((l, i) => l.coords.forEach((c, k) => { if (i && !k) return; const ll = LV95.toLatLon(c[0], c[1]); pts.push({ lat: ll.lat, lon: ll.lon, ele: null, time: null }); }));
+  loadRoutePoints(t('drawName'), pts, { type: 'draw', wps: d.wps }, { fit: false });
+}
+let drawSeq = 0;
+async function drawUpdate() {
+  const d = sketch;
+  if (!d) return;
+  const seq = ++drawSeq, act = $('act').value;
+  mv.setWaypoints(d.wps, (i, lat, lon) => { d.wps[i] = { lat, lon }; drawUpdate(); }, i => { d.wps.splice(i, 1); drawUpdate(); });
+  $('draw-hint').textContent = t(d.wps.length ? 'drawHint1' : 'drawHint0');
+  $('draw-undo').disabled = !d.wps.length; $('draw-done').disabled = d.wps.length < 2; $('draw-loop').disabled = d.wps.length < 2;
+  const legs = [];
+  let msg = '';
+  for (let i = 0; i + 1 < d.wps.length; i++) {
+    const a = d.wps[i], b = d.wps[i + 1], key = `${a.lat},${a.lon},${b.lat},${b.lon},${act}`;
+    let leg = d.legs.find(l => l.key === key);
+    if (!leg) {
+      routeStatus(t('drawRouting'));
+      try { leg = { key, ...(await routeLeg(a, b, act)) }; }
+      catch (e) { console.warn('Wegnetz:', e); leg = { key, coords: [], ww: 0, ok: false }; }
+      if (seq !== drawSeq || sketch !== d) return; // inzwischen geändert
+    }
+    if (!leg.ok) msg = leg.far ? t('drawNoWay') : t('drawNoPath', { a: i ? i : 'A', b: i + 2 === d.wps.length ? 'B' : i + 1 });
+    legs.push(leg);
+  }
+  d.legs = legs;
+  const feats = legs.filter(l => l.coords.length > 1).map(l => ({ type: 'Feature', properties: { c: l.ok ? '#d9822b' : '#999999' },
+    geometry: { type: 'LineString', coordinates: l.coords.map(([E, N]) => { const ll = LV95.toLatLon(E, N); return [ll.lon, ll.lat]; }) } }));
+  mv.setRoute({ type: 'FeatureCollection', features: feats });
+  const len = legs.reduce((s, l) => s + (l.len ?? 0), 0), ww = legs.reduce((s, l) => s + l.ww, 0);
+  routeStatus(msg || (legs.length ? t('drawSum', { km: (len / 1000).toFixed(1), ww: (ww / 1000).toFixed(1) }) : ''));
+}
+function drawClick(lat, lon) {
+  if (!sketch) return false;
+  sketch.wps.push({ lat, lon }); drawUpdate();
+  return true;
+}
+/** Route als GPX-Datei herunterladen (Höhen aus dem Höhenmodell). */
+function exportGpx() {
+  if (!route) return;
+  const esc = x => String(x).replace(/[<&>]/g, c => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;' })[c]);
+  const pts = route.pts.map((p, i) => `<trkpt lat="${p.lat.toFixed(6)}" lon="${p.lon.toFixed(6)}">${route.z ? `<ele>${route.z[i].toFixed(1)}</ele>` : ''}</trkpt>`).join('\n');
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="bergschatten.ch" xmlns="http://www.topografix.com/GPX/1/1">\n<trk><name>${esc(route.name || 'Route')}</name><trkseg>\n${pts}\n</trkseg></trk></gpx>\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([gpx], { type: 'application/gpx+xml' }));
+  a.download = `bergschatten-${$('date').value}.gpx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 /** Gelände laden und Höhen (geglättet) aus dem Höhenmodell; GPX-Höhen nur, wo das Modell nichts hat. */
 async function routeTerrain(job) {
@@ -1056,7 +1167,17 @@ function startFromRange() {
 }
 $('gpx').onchange = async () => { const f = $('gpx').files?.[0]; if (f) loadRoute(await f.text()); };
 $('route-clear').onclick = clearRoute;
-$('act').onchange = () => { setActivity($('act').value); store.set('routeAct', $('act').value); store.set('routeSpeed', +$('speed').value); routeUpdate(); };
+$('route-draw').onclick = startDraw;
+$('route-gpx').onclick = exportGpx;
+$('draw-undo').onclick = () => { sketch?.wps.pop(); drawUpdate(); };
+$('draw-loop').onclick = () => { if (sketch?.wps.length >= 2) { sketch.wps.push({ ...sketch.wps[0] }); drawUpdate(); } };
+$('draw-done').onclick = () => endDraw(true);
+$('act').onchange = () => {
+  setActivity($('act').value); store.set('routeAct', $('act').value); store.set('routeSpeed', +$('speed').value);
+  if (route?.src?.type === 'draw') { // Wegsuche hängt von der Aktivität ab: neu suchen
+    const wps = route.src.wps; startDraw(); sketch.wps = wps.slice(); drawUpdate().then(() => { if (sketch?.legs.length === wps.length - 1) endDraw(true); });
+  } else routeUpdate();
+};
 $('speed').onchange = () => { store.set('routeSpeed', +$('speed').value); routeUpdate(); };
 $('start').onchange = () => {
   const [h, m] = ($('start').value || '09:00').split(':').map(Number); $('start-range').value = h * 60 + m;
@@ -1067,7 +1188,12 @@ $('start-range').onchange = () => store.set('routeStart', $('start').value);
 setActivity(store.get('routeAct') ?? 'hike', true);
 $('speed').value = store.get('routeSpeed') ?? ACTIVITIES[$('act').value].v;
 if (store.get('routeStart')) { $('start').value = store.get('routeStart'); $('start').onchange(); }
-{ let txt = null; try { txt = localStorage.getItem('routeGpx'); } catch { } if (txt) loadRoute(txt, { fit: false }); }
+{
+  let txt = null, wps = null;
+  try { txt = localStorage.getItem('routeGpx'); wps = JSON.parse(localStorage.getItem('routeDraw') || 'null'); } catch { }
+  if (txt) loadRoute(txt, { fit: false });
+  else if (wps?.length >= 2 && isCH()) { startDraw(); sketch.wps = wps; drawUpdate().then(() => endDraw(true)); }
+}
 
 function switchLang(l) {
   if (l === LANG) return;

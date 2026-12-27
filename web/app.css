@@ -91,3 +91,12 @@ body.has-profile #sbtn { top:calc(var(--ph, 0px) + 16px); }
 #route-sum { margin:4px 0; }
 #route-chart { width:100%; height:120px; display:block; touch-action:none; }
 .plegend .sq { display:inline-block; width:12px; height:10px; border-radius:2px; margin-left:6px; }
+
+/* Route zeichnen */
+.wp-marker { width:22px; height:22px; border-radius:50%; background:#fff; border:2px solid #2b3530; color:#2b3530;
+  font:600 11px/18px system-ui, sans-serif; text-align:center; box-shadow:0 1px 3px rgba(0,0,0,.35); cursor:grab; }
+.wp-marker.first { background:#2e7d32; border-color:#fff; color:#fff; }
+.wp-marker.last { background:#c62828; border-color:#fff; color:#fff; }
+#draw-bar { margin:6px 0; padding:6px 8px; background:#fff7e8; border-radius:10px; }
+#draw-done.primary { background:#c0662d; color:#fff; border-color:#c0662d; }
+body.drawing .maplibregl-canvas { cursor:crosshair; }

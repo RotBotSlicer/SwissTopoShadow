@@ -567,6 +567,9 @@ async function loadLayer(id, b, proj, targetPx, lodOf, label, maxPx = GRID_PX) {
 }
 
 async function computeArea() {
+  try { return await computeAreaInner(); } finally { if (sketch) { $('draw-hint').textContent = t('drawHint1'); sketchLive(); draw(); } }
+}
+async function computeAreaInner() {
   const b = viewBounds(), proj = viewProj(), farB = wantFar(b);
   const c = mv.center(); setTZ(c.lat, c.lon);
   $('area').disabled = true;
@@ -634,7 +637,7 @@ function draw() {
     if (mode === 'hours') {
       $('timelbl').textContent = t('day');
       buildings?.setShadowMaps([]);
-      const ramp = '<span class="ramp" style="background:linear-gradient(90deg,#29337a,#338c8c,#f2d94d,#ed731a)"></span>';
+      const ramp = '<span class="ramp" style="background:linear-gradient(90deg,rgba(31,41,107,.75),rgba(46,115,158,.55),rgba(140,199,173,.3),rgba(255,224,89,.08))"></span>';
       const win = hoursWindow();
       let mx, idx;
       if (!win) { // ganzer Tag: Stunden
@@ -787,26 +790,32 @@ function hoursWindow() {
   if (!dur) return null;
   const [hh, mm] = ($('hw-start').value || '10:00').split(':').map(Number);
   const a0 = dayStart($('date').value) + 60 * (hh * 60 + mm), b = a0 + 60 * dur;
-  const arr = sketch ? sketchArrival(a0) : null;
+  const w = sketch?.wps ?? [], closed = w.length > 2 && w[0].lat === w[w.length - 1].lat && w[0].lon === w[w.length - 1].lon;
+  const arr = sketch && !closed ? sketchArrival(a0) : null; // geschlossene Runde: wieder das ganze Fenster
   if (arr != null && arr > a0) return { a: arr, b: Math.max(b, arr + 15 * 60), dyn: true }; // mind. 15 min
   return { a: a0, b, dyn: false };
 }
-/** Geschätzte Ankunft am letzten Wegpunkt der gezeichneten Route (Zeitplan wie bei der Route, Höhen aus dem Ausschnitt). */
-function sketchArrival(start) {
+/** Zeitplan der gezeichneten Strecke: {pts, P (Projektion des Ausschnitts), raw, z, at} oder null.
+ *  Höhen aus dem gerechneten Ausschnitt (sonst 0 m: dann ohne Steigung). */
+function sketchSchedule(start) {
   const legs = sketch?.legs ?? [];
-  if (!legs.length || !area) return null;
+  if (!legs.length) return null;
   const ll = [];
   legs.forEach((l, i) => l.coords.forEach((c, k) => { if (i && !k) return; const q = LV95.toLatLon(c[0], c[1]); ll.push({ lat: q.lat, lon: q.lon, ele: null, time: null }); }));
   if (ll.length < 2) return null;
   const pts = resample(ll, ROUTE_STEP);
-  const raw = pts.map(p => {
-    const q = area.proj.fromLatLon(p.lat, p.lon);
-    for (const L of [area.near, ...area.layers]) { const z = L.terrain.ground.sample(q.E, q.N); if (z > -1000) return z; }
+  const P = area ? pts.map(p => area.proj.fromLatLon(p.lat, p.lon)) : null;
+  const raw = pts.map((p, i) => {
+    if (area) for (const L of [area.near, ...area.layers]) { const z = L.terrain.ground.sample(P[i].E, P[i].N); if (z > -1000) return z; }
     return 0;
   });
   const act = $('act').value, A = ACTIVITIES[act], v = Math.min(A.vMax, Math.max(A.vMin, +$('speed').value || A.v));
-  const tl = timeline(pts, act, v, smoothEle(raw, ROUTE_STEP, 50));
-  return start + tl[tl.length - 1];
+  const z = smoothEle(raw, ROUTE_STEP, 50), tl = timeline(pts, act, v, z);
+  return { pts, P, raw, z, at: Array.from(tl, x => start + x) };
+}
+function sketchArrival(start) {
+  const sc = area ? sketchSchedule(start) : null;
+  return sc ? sc.at[sc.at.length - 1] : null;
 }
 function hwUi() {
   const hrs = $('mode').value === 'hours';
@@ -1026,13 +1035,17 @@ async function routeLeg(a, b, act) {
   }
   return { coords: [[A.E, A.N], [B.E, B.N]], ww: 0, ok: false };
 }
-function startDraw() {
+function startDraw(opts = {}) { // opts.silent: ohne Sonnenkarte/Leiste (Wiederherstellen, Neusuche)
   if (!isCH()) { routeStatus(t('drawOnlyCH')); return; }
   routeJob++;
   const wps = route?.src?.type === 'draw' ? route.src.wps.slice() : [];
   sketch = { wps, legs: [] };
   document.body.classList.add('drawing');
   $('draw-float').hidden = false; $('route-draw').hidden = true; $('route-opts').hidden = true; $('draw-msg').textContent = '';
+  $('draw-start').value = $('start').value || '10:00';
+  $('draw-dur').value = String(+$('hw-dur').value || store.get('drawDur') || 90);
+  $('draw-sun').checked = store.get('drawSun') ?? true;
+  if (!opts.silent) ensureSunMap();
   drawUpdate();
 }
 function endDraw(apply = true) {
@@ -1040,6 +1053,7 @@ function endDraw(apply = true) {
   if (area && $('mode').value === 'hours' && +$('hw-dur').value) setTimeout(draw, 0);
   document.body.classList.remove('drawing');
   $('draw-float').hidden = true; $('route-draw').hidden = false;
+  mv.setOverlaysVisible(true); mv.setTimeMark(null);
   expand(); // Menü wieder zeigen (Ergebnis der Route)
   mv.setWaypoints([]);
   if (!apply || !d || d.wps.length < 2 || d.legs.length < d.wps.length - 1) { if (route) { $('route-opts').hidden = false; mv.setRoute(routeFeatures(route.st ?? null)); } else mv.setRoute(null); return; }
@@ -1052,7 +1066,8 @@ async function drawUpdate() {
   const d = sketch;
   if (!d) return;
   const seq = ++drawSeq, act = $('act').value;
-  mv.setWaypoints(d.wps, (i, lat, lon) => { d.wps[i] = { lat, lon }; drawUpdate(); }, i => { d.wps.splice(i, 1); drawUpdate(); });
+  mv.setWaypoints(d.wps, (i, lat, lon) => { d.wps[i] = { lat, lon }; drawUpdate(); },
+    i => { if (i === 0 && d.wps.length >= 3) d.wps.push({ ...d.wps[0] }); else d.wps.splice(i, 1); drawUpdate(); }); // A antippen schliesst die Runde
   $('draw-hint').textContent = t(d.wps.length ? 'drawHint1' : 'drawHint0');
   $('draw-undo').disabled = !d.wps.length; $('draw-done').disabled = d.wps.length < 2; $('draw-loop').disabled = d.wps.length < 2;
   const legs = [];
@@ -1075,13 +1090,97 @@ async function drawUpdate() {
   mv.setRoute({ type: 'FeatureCollection', features: feats });
   const len = legs.reduce((s, l) => s + (l.len ?? 0), 0), ww = legs.reduce((s, l) => s + l.ww, 0);
   $('draw-msg').textContent = msg || (legs.length ? t('drawSum', { km: (len / 1000).toFixed(1), ww: (ww / 1000).toFixed(1) }) : '');
-  if (area && $('mode').value === 'hours' && +$('hw-dur').value) draw(); // Fenster ab Ankunft am letzten Punkt
+  if (!msg && legs.length) sketchLive(); // Linie nach Sonne einfärben, Zeitmarke
+  else if (!legs.length) mv.setTimeMark(null);
+  if (area && $('mode').value === 'hours' && +$('hw-dur').value && $('draw-sun').checked) draw(); // Fenster ab Ankunft am letzten Punkt
 }
 function drawClick(lat, lon) {
   if (!sketch) return false;
-  sketch.wps.push({ lat, lon }); drawUpdate();
+  const w = sketch.wps;
+  if (w.length >= 3) { // nahe beim Start getippt: Runde schliessen
+    const a = mv.map.project([w[0].lon, w[0].lat]), b = mv.map.project([lon, lat]);
+    if (Math.hypot(a.x - b.x, a.y - b.y) < 28) { lat = w[0].lat; lon = w[0].lon; }
+  }
+  w.push({ lat, lon }); drawUpdate();
   return true;
 }
+// ------------------------------------------------------------ Zeichnen: Sonnenkarte, Live-Einfärbung, Zeitmarke
+function drawStart() { const [h, m] = ($('draw-start').value || $('start').value || '10:00').split(':').map(Number); return dayStart($('date').value) + 60 * (h * 60 + m); }
+/** Sonnenkarte (Zeitfenster) für das Zeichnen: Ausschnitt rechnen, falls nötig; ausgeschaltet = Ebenen verbergen. */
+function ensureSunMap() {
+  if (!sketch) return;
+  const on = $('draw-sun').checked;
+  mv.setOverlaysVisible(on);
+  if (!on) return;
+  if ($('mode').value !== 'hours') $('mode').value = 'hours';
+  $('hw-dur').value = $('draw-dur').value; $('hw-start').value = $('draw-start').value; hwUi();
+  if ((!area || !nearCovered()) && !$('area').disabled) { $('draw-hint').textContent = t('drawSunLoading'); computeArea(); }
+  else draw();
+}
+/** Deckt der Nahbereich (feines Gelände) die Karte ab? */
+function nearCovered() {
+  if (!area) return false;
+  const v = mv.viewBounds(), b = area.near.b;
+  return v.west >= b.west - 1e-4 && v.east <= b.east + 1e-4 && v.south >= b.south - 1e-4 && v.north <= b.north + 1e-4;
+}
+let sunMapTimer = 0;
+mv.onMoveEnd(() => { // beim Zeichnen: neu verschobene Karte nachrechnen (kurz warten, falls weiter geschoben wird)
+  if (!sketch || !$('draw-sun').checked) return;
+  clearTimeout(sunMapTimer);
+  sunMapTimer = setTimeout(() => { if (sketch && $('draw-sun').checked && !nearCovered() && !$('area').disabled) { $('draw-hint').textContent = t('drawSunLoading'); computeArea(); } }, 1200);
+});
+/** Gezeichnete Strecke live einfärben (Sonne/Schatten/Nebel zur Ankunftszeit), Zusammenfassung und Zeitmarke. */
+let liveSeq = 0;
+async function sketchLive() {
+  const d = sketch, seq = ++liveSeq;
+  if (!d) return;
+  const start = drawStart(), dur = +$('draw-dur').value, sc = sketchSchedule(start);
+  if (!sc) { mv.setTimeMark(null); return; }
+  const n = sc.pts.length, st = new Uint8Array(n).fill(4); // 4 = unbekannt (ausserhalb des gerechneten Ausschnitts)
+  if (area) {
+    const L = area.near, bb = L.grid.bboxLv95, r = routeRenderer();
+    const inside = sc.P.map(q => q.E >= bb[0] && q.E <= bb[2] && q.N >= bb[1] && q.N <= bb[3]);
+    if (inside.some(Boolean)) {
+      if (r.curTerrain !== L.terrain) { r.setTerrain(L.terrain, L.grid.center); r.curTerrain = L.terrain; } // Hochladen nur bei neuem Gelände
+      const w = Math.min(n, 1024), h = Math.ceil(n / w), coords = new Float64Array(2 * w * h);
+      for (let k = 0; k < w * h; k++) { const i = Math.min(k, n - 1); coords[2 * k] = sc.P[i].E; coords[2 * k + 1] = sc.P[i].N; }
+      r.setGrid({ w, h, coords });
+      const t0 = dayStart($('date').value), byStep = new Map();
+      sc.at.forEach((u, i) => { if (!inside[i]) return; const k = Math.round((u - t0) / 60 / STEP_MIN); (byStep.get(k) ?? byStep.set(k, []).get(k)).push(i); });
+      let last = performance.now();
+      for (const [k, ids] of byStep) {
+        const s = sunPositionGridGrad(t0 + 60 * STEP_MIN * k, L.grid.center.E, L.grid.center.N, area.proj);
+        if (s.el < -0.833) { for (const i of ids) st[i] = 0; continue; }
+        const m = r.litMask(s.az, s.el, { rMax: R_MAX, grad: s.grad, eye: ROUTE_EYE });
+        for (const i of ids) st[i] = m[i] ? 2 : 1;
+        if (performance.now() - last > 30) { await new Promise(res => setTimeout(res, 0)); last = performance.now(); if (seq !== liveSeq || sketch !== d) return; }
+      }
+      const fogF = routeFogAt({ pts: sc.pts, zObs: sc.raw.map(z => z + ROUTE_EYE) });
+      if (fogF) for (let i = 0; i < n; i++) if (st[i] === 1 || st[i] === 2) if (fogF(i, sc.at[i]) === true) st[i] = 3;
+    }
+  }
+  if (seq !== liveSeq || sketch !== d) return;
+  // Linie nach Zustand
+  const col = { ...RC, 4: '#202830' }, feats = [];
+  for (let a = 0; a < n - 1;) {
+    let b = a; while (b < n - 1 && st[b] === st[a]) b++;
+    feats.push({ type: 'Feature', properties: { c: col[st[a]] }, geometry: { type: 'LineString', coordinates: sc.pts.slice(a, b + 1).map(p => [p.lon, p.lat]) } });
+    a = b;
+  }
+  const bad = d.legs.filter(l => !l.ok && l.coords.length > 1).map(l => ({ type: 'Feature', properties: { c: '#999999' },
+    geometry: { type: 'LineString', coordinates: l.coords.map(([E, N]) => { const q = LV95.toLatLon(E, N); return [q.lon, q.lat]; }) } }));
+  mv.setRoute({ type: 'FeatureCollection', features: feats.concat(bad) });
+  // Zusammenfassung
+  const mins = stateMinutes(st.map(x => (x === 4 ? 1 : x)), sc.at), tot = Math.round((sc.at[n - 1] - start) / 60), km = (sc.pts[n - 1].d / 1000).toFixed(1);
+  const known = st.some(x => x !== 4);
+  const ww = d.legs.reduce((x, l) => x + l.ww, 0);
+  $('draw-msg').textContent = (known ? t('drawLive', { km, dur: fmtDur(tot), sun: fmtDur(mins[2]) }) : t('drawLiveNoSun', { km, dur: fmtDur(tot) }))
+    + (ww > 0 ? ` · ${t('drawWw', { ww: (ww / 1000).toFixed(1) })}` : '');
+  // Zeitmarke bei Start + Dauer
+  const iEnd = sc.at.findIndex(u => u >= start + 60 * dur);
+  mv.setTimeMark(iEnd > 0 ? sc.pts[iEnd] : null, $('draw-dur').selectedOptions[0]?.textContent ?? '');
+}
+
 /** Route als GPX-Datei herunterladen (Höhen aus dem Höhenmodell). */
 function exportGpx() {
   if (!route) return;
@@ -1113,7 +1212,7 @@ async function routeTerrain(job) {
   R.zObs = Float64Array.from(raw, z => z + ROUTE_EYE);
   const c = climb(R.z); R.up = c.up; R.down = c.down;
   const r = routeRenderer();
-  r.setTerrain(terrain, R.center);
+  r.setTerrain(terrain, R.center); r.curTerrain = terrain;
   const n = R.pts.length, w = Math.min(n, 1024), h = Math.ceil(n / w), coords = new Float64Array(2 * w * h);
   for (let k = 0; k < w * h; k++) { const i = Math.min(k, n - 1); coords[2 * k] = R.E[i]; coords[2 * k + 1] = R.N[i]; }
   R.grid = { w, h, coords };
@@ -1126,7 +1225,8 @@ async function routeTable(job) {
   routeStatus(t('routeSun'));
   for (const id of ['route-sum', 'route-chart']) $(id).classList.add('stale'); // altes Ergebnis bis zum neuen abgedunkelt
   const r = routeRenderer(), n = R.pts.length, mid = R.pts[Math.floor(n / 2)];
-  r.setTerrain(R.terrain, R.center); r.setGrid(R.grid);
+  if (r.curTerrain !== R.terrain) { r.setTerrain(R.terrain, R.center); r.curTerrain = R.terrain; }
+  r.setGrid(R.grid);
   setTZ(mid.lat, mid.lon);
   const date = $('date').value, t0 = dayStart(date), times = [], lit = [];
   // in Portionen rechnen und dazwischen dem Browser Zeit lassen: sonst hängt die Bedienung (v. a. auf dem iPhone)
@@ -1241,10 +1341,13 @@ $('draw-undo').onclick = () => { sketch?.wps.pop(); drawUpdate(); };
 $('draw-loop').onclick = () => { if (sketch?.wps.length >= 2) { sketch.wps.push({ ...sketch.wps[0] }); drawUpdate(); } };
 $('draw-done').onclick = () => endDraw(true);
 $('draw-cancel').onclick = () => endDraw(false);
+$('draw-sun').onchange = () => { store.set('drawSun', $('draw-sun').checked); ensureSunMap(); };
+$('draw-start').onchange = () => { $('start').value = $('draw-start').value; $('start').onchange(); $('hw-start').value = $('draw-start').value; ensureSunMap(); sketchLive(); };
+$('draw-dur').onchange = () => { store.set('drawDur', +$('draw-dur').value); store.set('hwDur', +$('draw-dur').value); ensureSunMap(); sketchLive(); };
 $('act').onchange = () => {
   setActivity($('act').value); store.set('routeAct', $('act').value); store.set('routeSpeed', +$('speed').value);
   if (route?.src?.type === 'draw') { // Wegsuche hängt von der Aktivität ab: neu suchen
-    const wps = route.src.wps; startDraw(); sketch.wps = wps.slice(); drawUpdate().then(() => { if (sketch?.legs.length === wps.length - 1) endDraw(true); });
+    const wps = route.src.wps; startDraw({ silent: true }); sketch.wps = wps.slice(); drawUpdate().then(() => { if (sketch?.legs.length === wps.length - 1) endDraw(true); });
   } else routeUpdate();
 };
 $('speed').onchange = () => { store.set('routeSpeed', +$('speed').value); routeUpdate(); };
@@ -1263,7 +1366,7 @@ if (store.get('routeStart')) { $('start').value = store.get('routeStart'); $('st
   let txt = null, wps = null;
   try { txt = localStorage.getItem('routeGpx'); wps = JSON.parse(localStorage.getItem('routeDraw') || 'null'); } catch { }
   if (txt) loadRoute(txt, { fit: false });
-  else if (wps?.length >= 2 && isCH()) { startDraw(); sketch.wps = wps; drawUpdate().then(() => endDraw(true)); }
+  else if (wps?.length >= 2 && isCH()) { startDraw({ silent: true }); sketch.wps = wps; drawUpdate().then(() => endDraw(true)); }
 }
 
 function switchLang(l) {

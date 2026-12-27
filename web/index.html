@@ -37,6 +37,14 @@
 
 <!-- Route zeichnen: schwebende Leiste, Menü ist dabei ausgeblendet -->
 <div id="draw-float" hidden>
+  <div class="dset">
+    <label class="dchk"><input type="checkbox" id="draw-sun"> <span data-i18n="drawSun">Sonnenkarte</span></label>
+    <input id="draw-start" type="time" step="300" aria-label="Startzeit" data-i18n-aria="start">
+    <select id="draw-dur" aria-label="Dauer" data-i18n-aria="drawDur">
+      <option value="30">30 min</option><option value="60">1 h</option><option value="90">1½ h</option>
+      <option value="120">2 h</option><option value="180">3 h</option><option value="240">4 h</option>
+    </select>
+  </div>
   <div id="draw-hint" class="small"></div>
   <div id="draw-msg" class="small"></div>
   <div class="dbtns">

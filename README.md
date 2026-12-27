@@ -22,7 +22,8 @@ Schattenwurf durch das Gelände über den Tagesverlauf, berechnet aus den Höhen
 - **Sonnenstunden mit Zeitfenster:** Anteil Sonne (0–100 %) je Ort in Start + Dauer; beim Zeichnen ab der geschätzten
   Ankunft am letzten Wegpunkt.
 - **Route zeichnen (Schweiz):** Wegpunkte antippen, Weg folgt dem Wegnetz (A* im Browser, `js/src/wegnetz.js`,
-  Kosten je Aktivität: Wanderwege bevorzugt, grosse Strassen gemieden); Rundweg, verschiebbare Punkte, GPX-Export.
+  Kosten je Aktivität: Wanderwege bevorzugt, grosse Strassen gemieden); Rundweg (A antippen), verschiebbare Punkte, GPX-Export; beim Zeichnen automatische Sonnenkarte
+  (Zeitfenster, ausschaltbar), Linie live nach Sonne/Schatten/Nebel eingefärbt, Zeitmarke bei Start + Dauer.
 - **Wegnetz für die Wegsuche:** `tools/wegnetz_build.py` holt aus swissTLM3D nur die Strassen und
   Wege und schreibt Binärkacheln (5 × 5 km, ~58 MB gesamt, `python/schatten/wegnetz.py`). Workflow „Wegnetz bauen“
   legt sie als Release `wegnetz` ab; „Webseite veröffentlichen“ kopiert sie nach `/wegnetz/`.

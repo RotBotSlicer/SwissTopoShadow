@@ -77,8 +77,8 @@ float fogTop(vec2 p) {
   }
   return wt >= 0.5 ? s / wt : 0.0;
 }
-vec3 ramp(float t) { // Sonnenstunden: blau (0) -> grün -> gelb -> orange (max)
-  vec3 c0 = vec3(0.16, 0.20, 0.45), c1 = vec3(0.20, 0.55, 0.55), c2 = vec3(0.95, 0.85, 0.30), c3 = vec3(0.93, 0.45, 0.10);
+vec3 ramp(float t) { // Sonnenstunden: dunkelblau (keine) -> blaugrün -> hellgelb (viel)
+  vec3 c0 = vec3(0.12, 0.16, 0.42), c1 = vec3(0.18, 0.45, 0.62), c2 = vec3(0.55, 0.78, 0.68), c3 = vec3(1.0, 0.88, 0.35);
   t = clamp(t, 0.0, 1.0);
   return t < 0.33 ? mix(c0, c1, t / 0.33) : t < 0.66 ? mix(c1, c2, (t - 0.33) / 0.33) : mix(c2, c3, (t - 0.66) / 0.34);
 }
@@ -86,7 +86,8 @@ void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
   if (uMode == 3) { // Sonnenstunden anzeigen
     float h = texelFetch(uAcc, px, 0).r * 255.0 * uAccScale;
-    o = vec4(ramp(h), 1.0) * 0.62;
+    float a = mix(0.72, 0.06, smoothstep(0.0, 1.0, clamp(h, 0.0, 1.0))); // viel Sonne fast durchsichtig: Karte bleibt lesbar
+    o = vec4(ramp(h) * a, a);
     return;
   }
   vec2 p = texelFetch(uCoord, px, 0).xy;

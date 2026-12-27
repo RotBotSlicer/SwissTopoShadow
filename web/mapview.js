@@ -235,6 +235,19 @@ export class MapView {
     m.setSky({ 'sky-color': '#a9c8ec', 'horizon-color': '#e8eef4', 'fog-color': '#e8eef4', 'sky-horizon-blend': 0.6, 'horizon-fog-blend': 0.5, 'fog-ground-blend': 0.85 });
   }
 
+  /** Schatten-/Sonnenebenen ein- oder ausblenden (ohne sie zu löschen). */
+  setOverlaysVisible(on) {
+    this.overlaysHidden = !on;
+    for (const id of this.overlays?.keys() ?? []) { const l = `shadow-${id}`; if (this.map.getLayer(l)) this.map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none'); }
+  }
+  /** Zeitmarke auf der gezeichneten Route (z. B. «1½ h»); null = entfernen. */
+  setTimeMark(p, label) {
+    this.timeM?.remove(); this.timeM = null;
+    if (!p) return;
+    const el = document.createElement('div'); el.className = 'time-mark'; el.textContent = label;
+    this.timeM = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(this.map);
+  }
+
   /** Wegpunkte zum Zeichnen einer Route: verschiebbare, nummerierte Marker. onDrag(i, lat, lon), onTap(i). */
   setWaypoints(list, onDrag, onTap) {
     for (const m of this.wps ?? []) m.remove();
@@ -267,7 +280,8 @@ export class MapView {
     this.removeOverlay(id);
     const sid = `shadow-${id}`;
     this.map.addSource(sid, { type: 'canvas', canvas, coordinates: coords, animate: false });
-    this.map.addLayer({ id: sid, type: 'raster', source: sid, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' } });
+    this.map.addLayer({ id: sid, type: 'raster', source: sid, paint: { 'raster-fade-duration': 0, 'raster-resampling': 'linear' },
+      layout: { visibility: this.overlaysHidden ? 'none' : 'visible' } });
     for (const r of ['route-casing', 'route']) if (this.map.getLayer(r)) this.map.moveLayer(r); // Route bleibt sichtbar
     this.overlays.set(id, this.map.getSource(sid));
     this.overlayChanged(id);

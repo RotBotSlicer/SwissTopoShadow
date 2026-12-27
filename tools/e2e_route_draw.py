@@ -20,7 +20,7 @@ with sync_playwright() as p:
     pg.route("**/api.open-meteo.com/**", lambda r: r.fulfill(status=500, body="x"))
     u = f"http://127.0.0.1:{srv.server_port}/"
     pg.goto(u); pg.wait_for_timeout(1000)
-    pg.evaluate("localStorage.clear(); localStorage.setItem('buildings3d','false'); localStorage.setItem('clouds','false')"); pg.goto(u); pg.wait_for_timeout(1500)
+    pg.evaluate("localStorage.clear(); localStorage.setItem('buildings3d','false'); localStorage.setItem('clouds','false'); localStorage.setItem('drawSun','false')"); pg.goto(u); pg.wait_for_timeout(1500)
     pg.fill("#date", "2026-12-16"); pg.dispatch_event("#date", "change")
     pg.evaluate("__app.setView(47.4635, 8.7515, 13.9)"); pg.wait_for_timeout(2500)
     pg.click("#route-draw"); assert pg.is_visible("#draw-float") and pg.is_hidden("#sheet")
@@ -35,7 +35,7 @@ with sync_playwright() as p:
     print("  hit:", [pg.evaluate(f"(()=>{{const p=__app.mv.map.project([{w[1]},{w[0]}]); const e=document.elementFromPoint(p.x,p.y); return e.tagName+'|'+e.id+'|'+e.className}})()") for w in WPS])
     print("  xy:", [pg.evaluate(f"(()=>{{const p=__app.mv.map.project([{w[1]},{w[0]}]); return [Math.round(p.x),Math.round(p.y)]}})()") for w in WPS], pg.evaluate("[innerWidth, innerHeight, JSON.stringify(__app.mv.map.getCanvas().getBoundingClientRect())]"))
     [print("  status:", repr(pg.inner_text("#draw-msg")), pg.evaluate("document.querySelectorAll('.wp-marker').length"), errs[-1:] , flush=True) or pg.wait_for_timeout(3000) for _ in range(3)]
-    pg.wait_for_function("document.getElementById('draw-msg').textContent.includes('Wanderwegen')", timeout=60000)
+    pg.wait_for_function("document.getElementById('draw-msg').textContent.includes('km')", timeout=60000)
     print("3 Punkte:", pg.inner_text("#draw-msg"), "| Marker:", pg.evaluate("document.querySelectorAll('.wp-marker').length"))
     import base64
     d = pg.evaluate("new Promise(r=>{const m=__app.mv.map; m.once('render',()=>r(m.getCanvas().toDataURL())); m.triggerRepaint();})")

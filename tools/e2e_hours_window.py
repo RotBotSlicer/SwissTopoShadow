@@ -27,7 +27,7 @@ with sync_playwright() as p:
     pg.evaluate("document.getElementById('sheet').classList.remove('collapsed')"); pg.select_option("#mode", "hours"); assert pg.is_visible("#hw-row")
     pg.wait_for_function("document.getElementById('area-status').textContent.includes('Sonnenstunden für')", timeout=600000)
     day = pg.inner_text("#legend"); print("ganzer Tag:", day); assert " h" in day
-    pg.select_option("#hw-dur", "90"); print("  hw:", pg.evaluate("[document.getElementById('hw-from').hidden, document.getElementById('hw-dur').value, getComputedStyle(document.getElementById('hw-start')).display, JSON.stringify(document.getElementById('hw-start').getBoundingClientRect())]")); pg.fill("#hw-start", "11:00"); pg.dispatch_event("#hw-start", "change")
+    pg.select_option("#hw-dur", "90"); print("  hw:", pg.evaluate("[document.getElementById('hw-from').hidden, document.getElementById('hw-dur').value, getComputedStyle(document.getElementById('hw-start')).display, JSON.stringify(document.getElementById('hw-start').getBoundingClientRect())]")); pg.evaluate("(()=>{const e=document.getElementById('hw-start'); e.value='11:00'; e.dispatchEvent(new Event('change'))})()")
     pg.wait_for_timeout(500); pg.wait_for_function("document.getElementById('area-status').textContent.includes('Sonnenstunden für')", timeout=600000)
     win = pg.inner_text("#legend"); print("Fenster:", win); assert "100 %" in win and "11:00–12:30" in win
     pg.wait_for_timeout(1500); canvas(pg, "/tmp/hw_map.png")

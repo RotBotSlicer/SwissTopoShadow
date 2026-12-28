@@ -115,3 +115,11 @@ body.drawing #sheet, body.drawing #profile { display:none; }
 .time-mark { background:#202830; color:#fff; font:600 11px/1 system-ui, sans-serif; padding:4px 6px; border-radius:6px;
   box-shadow:0 1px 3px rgba(0,0,0,.35); position:relative; margin-bottom:6px; }
 .time-mark::after { content:''; position:absolute; left:50%; bottom:-5px; margin-left:-5px; border:5px solid transparent; border-bottom:0; border-top-color:#202830; }
+
+.wp-marker { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; touch-action:none; }
+.wp-marker.pressed { transform:scale(1.3); opacity:.5; }
+.time-mark { pointer-events:none; background:rgba(32,40,48,.85); font-weight:500; font-size:10px; padding:3px 4px; }
+.time-mark::after { border-top-color:rgba(32,40,48,.85); }
+.time-mark.end { background:#c0662d; font-weight:600; font-size:11px; padding:4px 6px; z-index:2; }
+.time-mark.end::after { border-top-color:#c0662d; }
+#draw-rev.hint { background:#fff4ea; border:2px solid var(--ac); }

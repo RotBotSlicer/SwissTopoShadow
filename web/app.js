@@ -797,8 +797,7 @@ function hoursWindow() {
 }
 /** Zeitplan der gezeichneten Strecke: {pts, P (Projektion des Ausschnitts), raw, z, at} oder null.
  *  Höhen aus dem gerechneten Ausschnitt (sonst 0 m: dann ohne Steigung). */
-function sketchSchedule(start) {
-  const legs = sketch?.legs ?? [];
+function sketchSchedule(start, legs = sketch?.legs ?? []) {
   if (!legs.length) return null;
   const ll = [];
   legs.forEach((l, i) => l.coords.forEach((c, k) => { if (i && !k) return; const q = LV95.toLatLon(c[0], c[1]); ll.push({ lat: q.lat, lon: q.lon, ele: null, time: null }); }));
@@ -1053,7 +1052,7 @@ function endDraw(apply = true) {
   if (area && $('mode').value === 'hours' && +$('hw-dur').value) setTimeout(draw, 0);
   document.body.classList.remove('drawing');
   $('draw-float').hidden = true; $('route-draw').hidden = false;
-  mv.setOverlaysVisible(true); mv.setTimeMark(null);
+  mv.setOverlaysVisible(true); mv.setTimeMarks([]);
   expand(); // Menü wieder zeigen (Ergebnis der Route)
   mv.setWaypoints([]);
   if (!apply || !d || d.wps.length < 2 || d.legs.length < d.wps.length - 1) { if (route) { $('route-opts').hidden = false; mv.setRoute(routeFeatures(route.st ?? null)); } else mv.setRoute(null); return; }
@@ -1067,9 +1066,10 @@ async function drawUpdate() {
   if (!d) return;
   const seq = ++drawSeq, act = $('act').value;
   mv.setWaypoints(d.wps, (i, lat, lon) => { d.wps[i] = { lat, lon }; drawUpdate(); },
-    i => { if (i === 0 && d.wps.length >= 3) d.wps.push({ ...d.wps[0] }); else d.wps.splice(i, 1); drawUpdate(); }); // A antippen schliesst die Runde
+    i => { if (i === 0 && d.wps.length >= 3) { d.wps.push({ ...d.wps[0] }); drawUpdate(); } }, // A antippen schliesst die Runde
+    i => { d.wps.splice(i, 1); drawUpdate(); }); // lange drücken löscht
   $('draw-hint').textContent = t(d.wps.length ? 'drawHint1' : 'drawHint0');
-  $('draw-undo').disabled = !d.wps.length; $('draw-done').disabled = d.wps.length < 2; $('draw-loop').disabled = d.wps.length < 2;
+  $('draw-undo').disabled = !d.wps.length; $('draw-rev').disabled = d.wps.length < 2; $('draw-done').disabled = d.wps.length < 2; $('draw-loop').disabled = d.wps.length < 2;
   const legs = [];
   let msg = '';
   for (let i = 0; i + 1 < d.wps.length; i++) {
@@ -1091,7 +1091,7 @@ async function drawUpdate() {
   const len = legs.reduce((s, l) => s + (l.len ?? 0), 0), ww = legs.reduce((s, l) => s + l.ww, 0);
   $('draw-msg').textContent = msg || (legs.length ? t('drawSum', { km: (len / 1000).toFixed(1), ww: (ww / 1000).toFixed(1) }) : '');
   if (!msg && legs.length) sketchLive(); // Linie nach Sonne einfärben, Zeitmarke
-  else if (!legs.length) mv.setTimeMark(null);
+  else if (!legs.length) mv.setTimeMarks([]);
   if (area && $('mode').value === 'hours' && +$('hw-dur').value && $('draw-sun').checked) draw(); // Fenster ab Ankunft am letzten Punkt
 }
 function drawClick(lat, lon) {
@@ -1134,8 +1134,52 @@ let liveSeq = 0;
 async function sketchLive() {
   const d = sketch, seq = ++liveSeq;
   if (!d) return;
+  const stale = () => seq !== liveSeq || sketch !== d;
   const start = drawStart(), dur = +$('draw-dur').value, sc = sketchSchedule(start);
-  if (!sc) { mv.setTimeMark(null); return; }
+  if (!sc) { mv.setTimeMarks([]); $('draw-rev').classList.remove('hint'); return; }
+  const ev = await sunAlong(sc, stale);
+  if (!ev || stale()) return;
+  const { st, mins, known } = ev, n = sc.pts.length;
+  // Linie nach Zustand
+  const col = { ...RC, 4: '#202830' }, feats = [];
+  for (let a = 0; a < n - 1;) {
+    let b = a; while (b < n - 1 && st[b] === st[a]) b++;
+    feats.push({ type: 'Feature', properties: { c: col[st[a]] }, geometry: { type: 'LineString', coordinates: sc.pts.slice(a, b + 1).map(p => [p.lon, p.lat]) } });
+    a = b;
+  }
+  const bad = d.legs.filter(l => !l.ok && l.coords.length > 1).map(l => ({ type: 'Feature', properties: { c: '#999999' },
+    geometry: { type: 'LineString', coordinates: l.coords.map(([E, N]) => { const q = LV95.toLatLon(E, N); return [q.lon, q.lat]; }) } }));
+  mv.setRoute({ type: 'FeatureCollection', features: feats.concat(bad) });
+  // Zusammenfassung
+  const tot = Math.round((sc.at[n - 1] - start) / 60), km = (sc.pts[n - 1].d / 1000).toFixed(1);
+  const ww = d.legs.reduce((x, l) => x + l.ww, 0);
+  const line = (known ? t('drawLive', { km, dur: fmtDur(tot), sun: fmtDur(mins[2]) }) : t('drawLiveNoSun', { km, dur: fmtDur(tot) }))
+    + (ww > 0 ? ` · ${t('drawWw', { ww: (ww / 1000).toFixed(1) })}` : '');
+  $('draw-msg').textContent = line;
+  // Zeitmarken: alle 15 min (Uhrzeit) und bei Start + Dauer
+  const marks = [], q = 15 * 60;
+  for (let u = Math.ceil((start + 1) / q) * q; u < sc.at[n - 1]; u += q) {
+    if (Math.abs(u - (start + 60 * dur)) < 4 * 60) continue; // nicht doppelt neben der Dauer-Marke
+    const i = sc.at.findIndex(x => x >= u);
+    if (i > 0) marks.push({ p: sc.pts[i], label: fmtTime(u) });
+  }
+  const iEnd = sc.at.findIndex(u => u >= start + 60 * dur);
+  if (iEnd > 0) marks.push({ p: sc.pts[iEnd], label: $('draw-dur').selectedOptions[0]?.textContent ?? '', end: true });
+  mv.setTimeMarks(marks);
+  // Umgekehrte Richtung: mehr Sonne? Dann vorschlagen
+  $('draw-rev').classList.remove('hint'); $('draw-rev').title = t('drawRev');
+  if (known && d.legs.length) {
+    const rs = sketchSchedule(start, reverseLegs(d.wps, d.legs).legs), rv = rs && await sunAlong(rs, stale);
+    if (stale() || !rv) return;
+    const gain = rv.mins[2] - mins[2];
+    if (gain >= 5) {
+      $('draw-rev').classList.add('hint'); $('draw-rev').title = t('drawRevHint', { m: fmtDur(gain) });
+      $('draw-msg').textContent = line + ' · ' + t('drawRevHint', { m: fmtDur(gain) });
+    }
+  }
+}
+/** Sonne/Schatten/Nebel entlang eines Zeitplans (Gelände des Nahbereichs). {st, mins, known} oder null (abgebrochen). */
+async function sunAlong(sc, stale) {
   const n = sc.pts.length, st = new Uint8Array(n).fill(4); // 4 = unbekannt (ausserhalb des gerechneten Ausschnitts)
   if (area) {
     const L = area.near, bb = L.grid.bboxLv95, r = routeRenderer();
@@ -1153,32 +1197,20 @@ async function sketchLive() {
         if (s.el < -0.833) { for (const i of ids) st[i] = 0; continue; }
         const m = r.litMask(s.az, s.el, { rMax: R_MAX, grad: s.grad, eye: ROUTE_EYE });
         for (const i of ids) st[i] = m[i] ? 2 : 1;
-        if (performance.now() - last > 30) { await new Promise(res => setTimeout(res, 0)); last = performance.now(); if (seq !== liveSeq || sketch !== d) return; }
+        if (performance.now() - last > 30) { await new Promise(res => setTimeout(res, 0)); last = performance.now(); if (stale()) return null; }
       }
       const fogF = routeFogAt({ pts: sc.pts, zObs: sc.raw.map(z => z + ROUTE_EYE) });
       if (fogF) for (let i = 0; i < n; i++) if (st[i] === 1 || st[i] === 2) if (fogF(i, sc.at[i]) === true) st[i] = 3;
     }
   }
-  if (seq !== liveSeq || sketch !== d) return;
-  // Linie nach Zustand
-  const col = { ...RC, 4: '#202830' }, feats = [];
-  for (let a = 0; a < n - 1;) {
-    let b = a; while (b < n - 1 && st[b] === st[a]) b++;
-    feats.push({ type: 'Feature', properties: { c: col[st[a]] }, geometry: { type: 'LineString', coordinates: sc.pts.slice(a, b + 1).map(p => [p.lon, p.lat]) } });
-    a = b;
-  }
-  const bad = d.legs.filter(l => !l.ok && l.coords.length > 1).map(l => ({ type: 'Feature', properties: { c: '#999999' },
-    geometry: { type: 'LineString', coordinates: l.coords.map(([E, N]) => { const q = LV95.toLatLon(E, N); return [q.lon, q.lat]; }) } }));
-  mv.setRoute({ type: 'FeatureCollection', features: feats.concat(bad) });
-  // Zusammenfassung
-  const mins = stateMinutes(st.map(x => (x === 4 ? 1 : x)), sc.at), tot = Math.round((sc.at[n - 1] - start) / 60), km = (sc.pts[n - 1].d / 1000).toFixed(1);
-  const known = st.some(x => x !== 4);
-  const ww = d.legs.reduce((x, l) => x + l.ww, 0);
-  $('draw-msg').textContent = (known ? t('drawLive', { km, dur: fmtDur(tot), sun: fmtDur(mins[2]) }) : t('drawLiveNoSun', { km, dur: fmtDur(tot) }))
-    + (ww > 0 ? ` · ${t('drawWw', { ww: (ww / 1000).toFixed(1) })}` : '');
-  // Zeitmarke bei Start + Dauer
-  const iEnd = sc.at.findIndex(u => u >= start + 60 * dur);
-  mv.setTimeMark(iEnd > 0 ? sc.pts[iEnd] : null, $('draw-dur').selectedOptions[0]?.textContent ?? '');
+  return { st, mins: stateMinutes(st.map(x => (x === 4 ? 1 : x)), sc.at), known: st.some(x => x !== 4) };
+}
+/** Wegpunkte und Teilstrecken in umgekehrter Richtung (gleiche Wege, Schlüssel passend zur neuen Reihenfolge). */
+function reverseLegs(wps, legs) {
+  const w = wps.slice().reverse(), act = $('act').value;
+  const l = legs.slice().reverse().map((x, k) => ({ ...x, coords: x.coords.slice().reverse(),
+    key: `${w[k].lat},${w[k].lon},${w[k + 1].lat},${w[k + 1].lon},${act}` }));
+  return { wps: w, legs: l };
 }
 
 /** Route als GPX-Datei herunterladen (Höhen aus dem Höhenmodell). */
@@ -1341,6 +1373,7 @@ $('draw-undo').onclick = () => { sketch?.wps.pop(); drawUpdate(); };
 $('draw-loop').onclick = () => { if (sketch?.wps.length >= 2) { sketch.wps.push({ ...sketch.wps[0] }); drawUpdate(); } };
 $('draw-done').onclick = () => endDraw(true);
 $('draw-cancel').onclick = () => endDraw(false);
+$('draw-rev').onclick = () => { if (!sketch || sketch.wps.length < 2) return; const r = reverseLegs(sketch.wps, sketch.legs); sketch.wps = r.wps; sketch.legs = r.legs; drawUpdate(); };
 $('draw-sun').onchange = () => { store.set('drawSun', $('draw-sun').checked); ensureSunMap(); };
 $('draw-start').onchange = () => { $('start').value = $('draw-start').value; $('start').onchange(); $('hw-start').value = $('draw-start').value; ensureSunMap(); sketchLive(); };
 $('draw-dur').onchange = () => { store.set('drawDur', +$('draw-dur').value); store.set('hwDur', +$('draw-dur').value); ensureSunMap(); sketchLive(); };

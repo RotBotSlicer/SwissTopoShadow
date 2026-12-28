@@ -240,23 +240,36 @@ export class MapView {
     this.overlaysHidden = !on;
     for (const id of this.overlays?.keys() ?? []) { const l = `shadow-${id}`; if (this.map.getLayer(l)) this.map.setLayoutProperty(l, 'visibility', on ? 'visible' : 'none'); }
   }
-  /** Zeitmarke auf der gezeichneten Route (z. B. «1½ h»); null = entfernen. */
-  setTimeMark(p, label) {
-    this.timeM?.remove(); this.timeM = null;
-    if (!p) return;
-    const el = document.createElement('div'); el.className = 'time-mark'; el.textContent = label;
-    this.timeM = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(this.map);
+  /** Zeitmarken auf der gezeichneten Route: [{p:{lat,lon}, label, end}] (end = gewählte Dauer erreicht); [] = entfernen. */
+  setTimeMarks(list) {
+    for (const m of this.timeMs ?? []) m.remove();
+    this.timeMs = (list ?? []).map(({ p, label, end }) => {
+      const el = document.createElement('div'); el.className = 'time-mark' + (end ? ' end' : ''); el.textContent = label;
+      return new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).addTo(this.map);
+    });
   }
+  setTimeMark(p, label) { this.setTimeMarks(p ? [{ p, label, end: true }] : []); }
 
   /** Wegpunkte zum Zeichnen einer Route: verschiebbare, nummerierte Marker. onDrag(i, lat, lon), onTap(i). */
-  setWaypoints(list, onDrag, onTap) {
+  setWaypoints(list, onDrag, onTap, onLong) {
     for (const m of this.wps ?? []) m.remove();
     this.wps = list.map((w, i) => {
       const el = document.createElement('div');
       el.className = 'wp-marker' + (i === 0 ? ' first' : i === list.length - 1 ? ' last' : '');
       el.textContent = i === 0 ? 'A' : i === list.length - 1 ? 'B' : String(i);
-      el.addEventListener('click', ev => { ev.stopPropagation(); onTap?.(i); });
+      // kurzes Tippen → onTap(i), langes Drücken (0.6 s ohne Bewegung) → onLong(i)
+      let timer = 0, x0 = 0, y0 = 0, long = false;
+      const cancel = () => { clearTimeout(timer); timer = 0; };
+      el.addEventListener('pointerdown', ev => {
+        long = false; x0 = ev.clientX; y0 = ev.clientY; cancel();
+        timer = setTimeout(() => { timer = 0; long = true; el.classList.add('pressed'); navigator.vibrate?.(30); onLong?.(i); }, 600);
+      });
+      el.addEventListener('pointermove', ev => { if (timer && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 8) cancel(); });
+      for (const t of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(t, cancel);
+      el.addEventListener('contextmenu', ev => ev.preventDefault());
+      el.addEventListener('click', ev => { ev.stopPropagation(); if (!long) onTap?.(i); long = false; });
       const m = new maplibregl.Marker({ element: el, draggable: true }).setLngLat([w.lon, w.lat]).addTo(this.map);
+      m.on('dragstart', cancel);
       m.on('dragend', () => { const ll = m.getLngLat(); onDrag?.(i, ll.lat, ll.lng); });
       return m;
     });

@@ -33,7 +33,23 @@ with sync_playwright() as p:
     for w in [A, (47.4620, 8.7470), (47.4600, 8.7560)]: tap(*w)
     pg.wait_for_function("document.getElementById('draw-msg').textContent.includes('☀︎')", timeout=120000)
     print("Live:", pg.inner_text("#draw-msg"), "| Zeitmarke:", pg.evaluate("document.querySelector('.time-mark')?.textContent"))
-    assert pg.evaluate("!!document.querySelector('.time-mark')")
+    marks = pg.evaluate("[...document.querySelectorAll('.time-mark')].map(m=>m.textContent+(m.classList.contains('end')?'*':''))")
+    print("Zeitmarken:", marks); assert len(marks) >= 3 and any(m.endswith("*") for m in marks) and "11:15" in marks
+    # Richtung umkehren: Reihenfolge der Punkte dreht sich, Zeitmarken neu
+    before = pg.evaluate("[...document.querySelectorAll('.wp-marker')].map(m=>m.style.transform)")
+    print("Umkehren vorgeschlagen:", pg.evaluate("document.getElementById('draw-rev').classList.contains('hint')"), "|", pg.inner_text("#draw-msg"))
+    pg.click("#draw-rev"); pg.wait_for_timeout(4000)
+    after = pg.evaluate("[...document.querySelectorAll('.wp-marker')].map(m=>m.style.transform)")
+    print("umgekehrt:", pg.inner_text("#draw-msg")); assert after == before[::-1]
+    pg.click("#draw-rev"); pg.wait_for_timeout(4000)
+    # lange drücken auf Punkt 1 löscht ihn
+    box = pg.evaluate("(()=>{const r=document.querySelectorAll('.wp-marker')[1].getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]})()")
+    pg.mouse.move(*box); pg.mouse.down(); pg.wait_for_timeout(900); pg.mouse.up(); pg.wait_for_timeout(3000)
+    n2 = pg.evaluate("document.querySelectorAll('.wp-marker').length"); print("nach langem Drücken:", n2); assert n2 == 2
+    # kurz tippen auf einen Punkt löscht nicht
+    box = pg.evaluate("(()=>{const r=document.querySelectorAll('.wp-marker')[1].getBoundingClientRect(); return [r.x+r.width/2, r.y+r.height/2]})()")
+    pg.mouse.click(*box); pg.wait_for_timeout(1500); assert pg.evaluate("document.querySelectorAll('.wp-marker').length") == 2
+    tap(47.4620, 8.7470); pg.wait_for_timeout(3000)
     cols = pg.evaluate("__app.mv.map.querySourceFeatures('route').map(f=>f.properties.c)")
     print("Farben:", sorted(set(cols)))
     tap(A[0] + 0.0001, A[1] + 0.0001)  # nahe A → Runde schliesst

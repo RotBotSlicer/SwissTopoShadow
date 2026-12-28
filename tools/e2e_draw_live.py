@@ -34,6 +34,9 @@ with sync_playwright() as p:
     pg.wait_for_function("document.getElementById('draw-msg').textContent.includes('☀︎')", timeout=120000)
     print("Live:", pg.inner_text("#draw-msg"), "| Zeitmarke:", pg.evaluate("document.querySelector('.time-mark')?.textContent"))
     marks = pg.evaluate("[...document.querySelectorAll('.time-mark')].map(m=>m.textContent+(m.classList.contains('end')?'*':''))")
+    widths = pg.evaluate("[...document.querySelectorAll('.time-mark')].map(m=>m.getBoundingClientRect().width)")
+    print("Breiten:", widths)
+    if not widths or max(widths) > 90: errs.append("Zeitmarke zu breit")
     print("Zeitmarken:", marks); assert len(marks) >= 3 and any(m.endswith("*") for m in marks) and "11:15" in marks
     # Richtung umkehren: Reihenfolge der Punkte dreht sich, Zeitmarken neu
     before = pg.evaluate("[...document.querySelectorAll('.wp-marker')].map(m=>m.style.transform)")

@@ -1,0 +1,40 @@
+name: Nebelprognose
+# Rechnet die Nebelkarte aus MeteoSchweiz ICON-CH1 und legt sie auf den Zweig «fog-data».
+# Die Webseite lädt sie von dort (raw.githubusercontent.com) – ein Nebel-Update braucht
+# also kein neues Veröffentlichen der Seite.
+on:
+  workflow_dispatch:
+  schedule:
+    # ICON-CH1 läuft alle 3 h und ist ~2 h später verfügbar.
+    # Tagsüber alle 3 h (06:25–21:25 MEZ), in der Nacht Pause (Prognose reicht > 30 h voraus).
+    - cron: "25 5-20/3 * * *"
+permissions:
+  contents: write
+concurrency:
+  group: fog
+  cancel-in-progress: false
+jobs:
+  fog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install numpy scipy pillow eccodes eccodeslib
+      - name: Nebelprognose rechnen (bis 3 Versuche)
+        run: |
+          for i in 1 2 3; do
+            rm -rf out && python tools/fog_build.py out && exit 0
+            echo "Versuch $i fehlgeschlagen – neuer Versuch in 5 min"; sleep 300
+          done
+          exit 1
+      - name: Auf Zweig fog-data legen (bis 3 Versuche)
+        run: |
+          cd out && git init -q -b fog-data && git add -A
+          git -c user.name=ci -c user.email=ci@example.com commit -qm "Nebelprognose $(date -u +%FT%H:%MZ)"
+          for i in 1 2 3; do
+            git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fog-data && exit 0
+            sleep 30
+          done
+          exit 1

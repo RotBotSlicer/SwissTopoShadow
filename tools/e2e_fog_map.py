@@ -23,6 +23,8 @@ with sync_playwright() as p:
                            proxy={"server": os.environ["HTTPS_PROXY"], "bypass": "127.0.0.1"})
     pg = br.new_page(viewport={"width": 700, "height": 800}, locale="de-CH"); errs = []
     pg.on("pageerror", lambda e: errs.append(str(e)))
+    # Uhr der Seite auf den Tag der Nebeldaten stellen (Punkt-Prognose gibt es nur gestern bis +5 Tage)
+    pg.add_init_script(f"(()=>{{const d={best['t']}*1000-Date.now(); const n=Date.now; Date.now=()=>n()+d;}})()")
     u = f"http://127.0.0.1:{srv.server_port}/"
     pg.goto(u); pg.wait_for_timeout(1500)
     pg.evaluate("localStorage.clear(); localStorage.setItem('buildings3d','false'); localStorage.setItem('profile','false')"); pg.goto(u); pg.wait_for_timeout(1500)

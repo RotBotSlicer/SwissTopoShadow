@@ -681,15 +681,22 @@ function draw() {
 }
 
 // ------------------------------------------------------------ Nebelmeer (Prognose MeteoSchweiz ICON-CH1, nur Schweiz)
-// fog/index.json + PNG je Stunde werden von der GitHub Action alle 3 h erzeugt (tools/fog_build.py).
-const fog = { idx: null, at: 0, fields: [], loading: new Set(), bad: new Set(), failed: false };
+// index.json + PNG je Stunde erzeugt die GitHub Action fog.yml (tools/fog_build.py) auf dem Zweig fog-data.
+// Lokal (Tests) liegen sie unter fog/; online zuerst der Zweig, sonst fog/ der Seite.
+const FOG_BASES = /^(localhost|127\.|\[::1\])/.test(location.hostname) ? ['fog/']
+  : ['https://raw.githubusercontent.com/RotBotSlicer/SwissTopoShadow/fog-data/', 'fog/'];
+const fog = { base: FOG_BASES[0], idx: null, at: 0, fields: [], loading: new Set(), bad: new Set(), failed: false };
 function fogWanted() { return $('cloudsOn').checked && isCH(); }
 function fogRefresh() {
   if (fog.failed && Date.now() - fog.at < 10 * 60e3) return;
   if (fog.idx && Date.now() - fog.at < 30 * 60e3) return;
   if (fog.loading.has('idx')) return;
   fog.loading.add('idx');
-  fetch('fog/index.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+  const getIdx = (k = 0) => fetch(FOG_BASES[k] + 'index.json', { cache: 'no-cache' })
+    .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
+    .then(j => { fog.base = FOG_BASES[k]; return j; })
+    .catch(e => { if (k + 1 < FOG_BASES.length) return getIdx(k + 1); throw e; });
+  getIdx()
     .then(j => { if (j.run !== fog.idx?.run) { fog.fields = []; fog.bad.clear(); area?.layers.forEach(L => { L.fogLayout = null; }); if (hours?.done) hours = null; } fog.idx = j; fog.failed = false; })
     .catch(e => { console.warn('Nebel:', e); fog.failed = true; })
     .finally(() => { fog.at = Date.now(); fog.loading.delete('idx'); draw(); pointAfterFog(); });
@@ -698,8 +705,8 @@ function fogLoadHour(i) {
   if (fog.fields[i] || fog.loading.has(i) || fog.bad.has(i)) return;
   fog.loading.add(i);
   const run = fog.idx.run;
-  fetch(`fog/${fog.idx.hours[i].file}?r=${encodeURIComponent(run)}`).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
-    .then(b => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
+  fetch(`${fog.base}${fog.idx.hours[i].file}?r=${encodeURIComponent(run)}`).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+    .then(b => createImageBitmap(new Blob([b], { type: 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
     .then(img => {
       const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
       const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0);

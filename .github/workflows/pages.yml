@@ -3,9 +3,7 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  schedule:
-    # Nebelprognose: ICON-CH1 läuft alle 3 h und ist ~2 h später verfügbar
-    - cron: "25 2-23/3 * * *"
+# Die Nebelkarte kommt aus dem eigenen Workflow fog.yml (Zweig fog-data).
 permissions:
   contents: read
   pages: write
@@ -27,16 +25,6 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           gh release download wegnetz -p wegnetz.tgz -D /tmp && mkdir -p _site/wegnetz && tar xzf /tmp/wegnetz.tgz -C _site/wegnetz && ls _site/wegnetz | wc -l
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Nebelprognose (MeteoSchweiz ICON-CH1)
-        continue-on-error: true   # ohne Nebel-Daten wird die Seite trotzdem veröffentlicht
-        run: |
-          pip install numpy scipy pillow eccodes eccodeslib
-          python tools/fog_build.py _site/fog
-      - uses: actions/upload-artifact@v4   # zur Kontrolle (2 Tage)
-        if: always()
-        with: { name: fog, path: _site/fog, retention-days: 2, if-no-files-found: ignore }
       - uses: actions/configure-pages@v5
         with:
           enablement: true
@@ -44,4 +32,9 @@ jobs:
         with:
           path: _site
       - id: deployment
+        uses: actions/deploy-pages@v4
+        continue-on-error: true   # GitHub hängt manchmal kurz – dann einmal wiederholen
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 90
+      - if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4

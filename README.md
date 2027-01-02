@@ -27,9 +27,9 @@ Schattenwurf durch das Gelände über den Tagesverlauf, berechnet aus den Höhen
 - **Wegnetz für die Wegsuche:** `tools/wegnetz_build.py` holt aus swissTLM3D nur die Strassen und
   Wege und schreibt Binärkacheln (5 × 5 km, ~58 MB gesamt, `python/schatten/wegnetz.py`). Workflow „Wegnetz bauen“
   legt sie als Release `wegnetz` ab; „Webseite veröffentlichen“ kopiert sie nach `/wegnetz/`.
-- **Nebelmeer in der Karte (Schweiz):** Die GitHub Action `pages.yml` lädt alle 3 h den neusten Lauf ICON-CH1-EPS
+- **Nebelmeer in der Karte (Schweiz):** Die GitHub Action `fog.yml` lädt tagsüber alle 3 h (06:25–21:25 MEZ) den neusten Lauf ICON-CH1-EPS
   (MeteoSchweiz Open Data, tiefe Bewölkung CLCL), schätzt daraus die Nebelobergrenze (`python/schatten/fog.py`) und legt
-  je Stunde ein PNG unter `fog/` ab. Die App färbt im gerechneten Ausschnitt alles Gelände unter der Obergrenze violett-weiss.
+  je Stunde ein PNG im Zweig `fog-data` ab (die Seite lädt es von raw.githubusercontent.com). Die App färbt im gerechneten Ausschnitt alles Gelände unter der Obergrenze violett-weiss.
   Kontrolle: Workflow „Nebel-Vorschau“ schreibt die Daten samt Vorschaubildern in den Zweig `fog-preview`.
 - **3D-Gebäude (Schweiz):** swissBUILDINGS3D als 3D Tiles von swisstopo, gezeichnet mit deck.gl; nur in 3D, ab mittlerer Zoomstufe. Beleuchtung nach Sonnenstand; der berechnete Schatten (Berge, Nachbarhäuser) liegt auch auf den Häusern – Dächer aus einer Schattenkarte mit Standort auf der Oberfläche, Wände genähert.
 - **3D-Steuerung:** Knöpfe rechts zum Drehen und Kippen (tippen = Schritt, halten = fortlaufend); Trackpad am Mac:
